@@ -1,0 +1,13 @@
+from,to,kind,reason,source
+office-fiber,isp-upstream,depends_on,Fiber circuit rides the upstream ISP transport,seed
+isp-upstream,acme-isp,supplied_by,Transport is provided under the ISP contract,seed
+vpn-hub,office-fiber,depends_on,VPN concentrator uses the primary WAN circuit,seed
+edge-gw-01,office-fiber,depends_on,Edge gateway forwards traffic over the primary WAN circuit,seed
+forgejo,internal-db,depends_on,Stores repositories and users in the internal database,seed
+forgejo,vpn-hub,depends_on,Remote developers reach it through the VPN,seed
+internal-db,build-01,runs_on,Database host is a virtual machine on build-01,seed
+internal-db,office-fiber,depends_on,Replication and updates use the WAN circuit,seed
+mail-relay,office-fiber,depends_on,Outbound mail goes through the WAN circuit,seed
+build-01,office-power,powered_by,Rack A power feed supplies the host,seed
+internal-app,internal-db,depends_on,Portal reads and writes the internal database,seed
+cloud-backup,office-fiber,depends_on,Backups upload over the WAN circuit,seed

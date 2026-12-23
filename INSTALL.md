@@ -1,0 +1,258 @@
+# Install
+
+Watchpost needs Python 3.11 or newer. Nothing else. No pip packages, no Node, no build step.
+
+## Quick start
+
+```bash
+python3 tools/demo_data.py     # write seed configs and offline demo data
+python3 board.py               # build data/board.json, data/wall.json and the web pages
+mkdir -p ~/.config/watchpost
+printf 'admin:pick-a-real-password\n' > ~/.config/watchpost/creds
+chmod 600 ~/.config/watchpost/creds
+WATCHPOST_CREDS=~/.config/watchpost/creds python3 server.py
+```
+
+Open `http://127.0.0.1:8470`. The first password prompt wants the user and
+password from your creds file (see Credentials).
+
+The demo data is offline and deterministic. Use `--now 2026-12-23T12:00:00Z` to
+reproduce a build byte for byte. Real runs replace the example feed URLs in
+`feeds/feeds.txt` and the targets in `feeds/checks.txt`.
+
+## Layout
+
+| Path | Job |
+|---|---|
+| `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
+| `server.py` | loopback static server with basic auth, kiosk token and strict headers |
+| `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
+| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, and `scenarios/*.json` |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
+| `data/` | runtime store and payloads, ignored by git |
+| `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
+
+## Collectors
+
+All collectors are standard-library scripts with no API keys. They write raw
+events to `data/raw/<collector>.jsonl` and health lines to
+`data/health/<collector>.jsonl`. A failed fetch writes a health line and exits
+nonzero. Collectors verify TLS, time out, cap response size and reject XML
+DTD or entity declarations.
+
+```bash
+python3 tools/collect_rss.py     # RSS and Atom feeds from feeds/feeds.txt
+python3 tools/collect_kev.py     # CISA KEV JSON feed from feeds/feeds.txt
+python3 tools/collect_checks.py  # HTTP, HTTPS and TCP checks from feeds/checks.txt
+python3 board.py                 # rebuild after collection
+```
+
+All accept `--root DIR`, `--config PATH` and `--timeout SECONDS`.
+
+## Asset inventory
+
+Add monitored assets to `feeds/assets.csv` and dependencies to
+`feeds/dependencies.csv`. To bring in an existing JSON or CSV inventory:
+
+```bash
+python3 tools/import_inventory.py --input inventory.json --dry-run
+python3 tools/import_inventory.py --input inventory.json
+python3 board.py                 # rebuild correlations and impact assessments
+```
+
+See `docs/INVENTORY.md` for the columns, validation rules, import modes and
+correlation and consequence assumptions. The asset inventory is operator-only:
+no asset fields enter `wall.json` or the wall page.
+
+## Attack paths and What-If
+
+Modeled attacker movement lives in `feeds/access.csv` (`from,to,technique,reason,source`
+with ATT&CK technique ids). What-If scenarios live in `feeds/scenarios/*.json`.
+
+```bash
+python3 board.py                                         # builds paths, incidents and scenarios
+python3 tools/whatif.py --root .                         # text summary of all scenarios
+python3 tools/whatif.py --scenario feeds/scenarios/fiber-cut.json --json
+```
+
+See `docs/CONSEQUENCE.md` for attack path semantics, compound incident grouping
+rules, scenario schema, intervention rules and limits.
+
+## Recovery, memory and federation
+
+Restore times live in `feeds/recovery.csv` (`asset_id,restore_min,reason,source`).
+Scenarios may set `duration_min` (default 720). `board.py` attaches a
+`recovery` plan to each scenario and the Consequence view shows the downtime
+timeline and comparison. See `docs/RECOVERY.md`.
+
+Operational Memory records predictions and outcomes under `data/memory/`.
+`board.py` snapshots predictions on every build; record outcomes and view the
+comparison and review-only correction proposals with:
+
+```bash
+python3 tools/memory.py outcome --root . --file outcomes.json
+python3 tools/memory.py report --root .
+python3 tools/memory.py report --root . --json
+```
+
+Federated sharing exports only explicitly selected, non-private events after
+an allowlist sanitization step. Imported bundles go to a quarantine inbox and
+never merge into events automatically:
+
+```bash
+python3 tools/federation.py export --root . --peer my-peer --source news --out bundle.json
+python3 tools/federation.py inspect bundle.json
+python3 tools/federation.py import bundle.json --root .
+```
+
+See `docs/MEMORY.md` and `docs/FEDERATION.md` for schemas, guards and limits.
+
+## Backtesting, keys and transport
+
+Historical backtesting replays stored predictions and outcomes without lookahead
+and groups compared rows into deterministic confidence bins:
+
+```bash
+python3 tools/backtest.py run --root .
+python3 tools/backtest.py run --root . --json
+python3 tools/backtest.py run --root . --min-sample 20 --min-bin-sample 20 --save
+```
+
+`board.py` also runs the backtest at the build timestamp and adds
+`backtest`, `backtest_summary` and `calibration` to `board.json`. See
+`docs/BACKTEST.md`.
+
+The peer key registry lives in `config/federation/peers.json`. Manage shared
+keys through `tools/federation.py`, then check the redacted status:
+
+```bash
+python3 tools/federation.py keygen --root . --key-id site-2026 --peer site-a --local
+python3 tools/federation.py key-import --root . --key-id peer-2026 --file /secure/peer-2026.key --peer peer-a
+python3 tools/federation.py key-rotate --root . --new-key-id site-2027
+python3 tools/federation.py keys --root . --json
+```
+
+`board.py` includes the redacted key and peer status as
+`board.federation_status`. Key bytes and token paths never appear there.
+
+Push and pull signed bundles over HTTP with configured peers:
+
+```bash
+python3 tools/federation_sync.py push --root . --peer lab-b --source kev-main --timeout 10
+python3 tools/federation_sync.py pull --root . --peer lab-b --timeout 10
+python3 tools/federation_sync.py status --root . --json
+```
+
+The loopback server accepts `POST /federation/inbox` when a peer token is
+configured. Peer URLs must be HTTPS except loopback hosts. Keep key and token
+files mode 600 under `config/federation/`. See `docs/FEDERATION-KEYS.md` and
+`docs/FEDERATION-TRANSPORT.md`.
+
+## Credentials
+
+`server.py` requires the file named by `WATCHPOST_CREDS`. It must be a regular
+file with mode 600 and exactly one `user:password` line. The server refuses to
+start if it is missing, loose, empty or malformed.
+
+```bash
+mkdir -p ~/.config/watchpost
+printf 'admin:pick-a-real-password\n' > ~/.config/watchpost/creds
+chmod 600 ~/.config/watchpost/creds
+export WATCHPOST_CREDS=~/.config/watchpost/creds
+```
+
+## Kiosk wall
+
+`/wall` shows the public wall payload only: private items, provenance,
+entities, locations, actors and service names never enter it. Basic auth can
+open `/wall`. For a kiosk without a password prompt, set a token of at least 32
+characters in `WATCHPOST_KIOSK_TOKEN` or in the mode-600 file named by
+`WATCHPOST_KIOSK_TOKEN_FILE`:
+
+```bash
+export WATCHPOST_KIOSK_TOKEN_FILE=~/.config/watchpost/kiosk-token
+python3 server.py
+# open http://127.0.0.1:8470/wall?kiosk=<token> once; it sets an HttpOnly cookie scoped to /wall
+```
+
+The token is never logged and the cookie opens `/wall` only, not `/` or
+`/board.json`.
+
+## Keeping it local
+
+The server binds to `127.0.0.1` and that is the design. It has no TLS, no rate
+limiting, and no account system. Do not port-forward it to the internet.
+
+Remote viewing options, best first:
+1. A mesh VPN such as Tailscale, with its `serve` feature pointed at the loopback port.
+2. WireGuard with the board host as a peer.
+3. An SSH tunnel: `ssh -L 8470:127.0.0.1:8470 host`.
+
+The access layer supplies TLS and the real perimeter. Keep the basic-auth
+lock on the door anyway.
+
+## Timer
+
+Rebuild every 15 minutes with a systemd user timer:
+
+```ini
+# ~/.config/systemd/user/watchpost.service
+[Unit]
+Description=Watchpost board build
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/board.py
+
+# ~/.config/systemd/user/watchpost.timer
+[Unit]
+Description=Watchpost build every 15 minutes
+[Timer]
+OnCalendar=*:*/15
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user enable --now watchpost.timer
+```
+
+Collectors can run on their own timers. Their configured `interval_min` is the
+expected pull period; the board marks a source stale after twice that interval.
+For example, a KEV pull every hour:
+
+```ini
+# ~/.config/systemd/user/watchpost-kev.service
+[Unit]
+Description=Watchpost KEV collector
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/tools/collect_kev.py
+
+# ~/.config/systemd/user/watchpost-kev.timer
+[Unit]
+Description=Pull CISA KEV hourly
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+The suite is offline: collector tests use local loopback servers and parsed
+fixtures, and server tests bind loopback ephemeral ports only.
+
+## Repo status
+
+Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence
+engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with
+historical backtesting and calibration bins, and Stage 6 federation with peer
+keys and HTTP transport. Generated files (`data/`, `web/index.html`,
+`web/wall.html`) are ignored by git; never commit them.

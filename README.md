@@ -1,0 +1,87 @@
+<!-- phrourios:header:start -->
+<p align="center">
+  <img src="assets/banner.svg" alt="Watchpost: self-hosted intelligence fusion and operational awareness" width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/badges.svg" alt="License AGPL-3.0, Python 3.11+, stdlib only, no telemetry, no CDN, status pre-1.0" height="34">
+</p>
+<!-- phrourios:header:end -->
+
+# Watchpost
+
+A self-hosted intelligence board. It reads feeds on a timer, folds them into one JSON store, and serves a single-page web UI on your own network. Python 3.11+, standard library only, no pip packages, no build step.
+
+<!-- phrourios:glance:start -->
+## At a glance
+
+| | |
+| --- | --- |
+| What | Self-hosted intelligence board: feeds, operational picture, consequence engine, What-If recovery, operational memory, backtesting and federated sharing |
+| Runs on | Python 3.11+, standard library only, no build step |
+| Reach | Loopback only (`127.0.0.1`); a VPN or SSH tunnel supplies the perimeter |
+| License | AGPL-3.0 |
+<!-- phrourios:glance:end -->
+
+Licensed AGPL-3.0, Copyright 2026 Soteria Solutions LLC (see `LICENSE` and `NOTICE`). Open intelligence. No gates: every capability ships to every user. No subscriptions, no cloud account, no telemetry. Part of the Phrourios Security ecosystem (Photophore, PhrourRepograph, ExploitGraph) as an independent product.
+
+## Quick start
+
+```bash
+python3 tools/demo_data.py     # offline demo feeds and config
+python3 board.py               # build data/board.json, data/wall.json and the web pages
+mkdir -p ~/.config/watchpost
+printf 'admin:pick-a-real-password\n' > ~/.config/watchpost/creds
+chmod 600 ~/.config/watchpost/creds
+WATCHPOST_CREDS=~/.config/watchpost/creds python3 server.py
+```
+
+Open `http://127.0.0.1:8470`. Full setup, timer and kiosk notes: [INSTALL.md](INSTALL.md).
+
+## Data and functions
+
+- RSS and Atom feeds from a plain-text config
+- CISA KEV vulnerability entries
+- HTTP, HTTPS and TCP checks against targets you define
+- Hand-kept actor table and optional monitored locations
+- Living asset inventory and dependencies from `feeds/assets.csv` and `feeds/dependencies.csv`, with `tools/import_inventory.py` for JSON or CSV imports
+- Deterministic correlation of events against assets with rule, evidence, confidence and provenance
+- Dependency impact and single-points-of-failure analysis from the asset graph; assessments keep their assumptions visible
+- Modeled attack paths over `feeds/access.csv` with ATT&CK technique labels, and compound incidents for overlapping correlated events
+- What-If scenarios in `feeds/scenarios/*.json`: baseline impact, prevent/protect interventions, reduction comparison and a CLI (`tools/whatif.py`)
+- Time-dependent recovery planning from `feeds/recovery.csv`: restore times, asset-hours, downtime timeline and intervention downtime reductions
+- Operational Memory: prediction snapshots and outcomes, comparison with missed and false impact, review-only correction proposals and a validation guard (`tools/memory.py`)
+- Historical backtesting and calibration bins over stored predictions and outcomes with a no-lookahead guard, review-only corrections and a CLI (`tools/backtest.py`); results never claim accuracy
+- Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
+- Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
+- HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
+- Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest and Federation views (inbox, keys and peer status)
+- Timeline, 14-day trends, actors, feed health, service status, archive and wall mode
+- Collectors append raw JSONL and health lines; `board.py` upserts the normalized store and rebuilds the payloads and pages
+- Wall and kiosk payloads are built from an allowlist; private items and internal fields never enter them
+- Loopback server with basic auth, kiosk token, strict headers and hash-only script CSP
+- The page renders feed data with `textContent`, loads nothing from a CDN and works air-gapped
+
+## Docs
+
+- [INSTALL.md](INSTALL.md): setup, credentials, timer, kiosk and remote viewing
+- `docs/ARCHITECTURE.md`: event model and collector contract
+- `docs/INVENTORY.md`: asset and dependency format, importer, correlation rules, impact and assumptions
+- `docs/CONSEQUENCE.md`: attack path model, compound incidents, What-If schema and intervention rules
+- `docs/RECOVERY.md`: restore-time feed and time-dependent recovery planning rules
+- `docs/MEMORY.md`: prediction snapshots, outcome comparison, correction proposals and the validation guard
+- `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins and CLI
+- `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox
+- `docs/FEDERATION-KEYS.md`: peer key registry, key lifecycle, key-id bundle authentication and key distribution
+- `docs/FEDERATION-TRANSPORT.md`: peer HTTP push and pull, loopback inbox endpoint and transport boundary
+- `docs/GOALPOST-2026-12.md`: direction, living operational twin and consequence engine
+
+## Status
+
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+
+Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
+
+## License
+
+AGPL-3.0, Copyright 2026 Soteria Solutions LLC. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

@@ -1,0 +1,9 @@
+# Watchpost feed registry: id, name, kind (rss|kev), url, interval_min (1-1440)
+# Blank lines and lines starting with # are ignored.
+# The example.invalid URLs are demo sources; replace them with real feeds.
+news	SEC NEWS WIRE	rss	https://example.invalid/sec-news.xml	15
+patch	PATCH DISPATCH	rss	https://example.invalid/patch.xml	30
+kev	CISA KEV	kev	https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json	60
+board	UNDERGROUND BOARD	rss	https://example.invalid/board.xml	10
+adv	VENDOR ADVISORIES	rss	https://example.invalid/adv.xml	120
+inbox	RAW INBOX	rss	https://example.invalid/inbox.xml	5

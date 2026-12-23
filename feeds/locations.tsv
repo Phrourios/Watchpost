@@ -1,0 +1,3 @@
+# Optional monitored locations: id, name, lat, lon
+home	OPS-DENVER	39.73	-104.98
+relay	NODE-EU	50.11	8.68

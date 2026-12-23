@@ -1,0 +1,5 @@
+# Watchpost actor watchlist: handle, role, cves (comma list), tags (comma list)
+NIGHTBRIDGE	initial access broker	CVE-2026-12034,CVE-2024-21762	SD-WAN,Edge
+CINDERPACK	extortion crew	CVE-2026-11002	Finance,Ivanti
+GREY TIDE	log4j-era access broker	CVE-2021-44228	Log4Shell
+HELIOSTAT	selective leaker		Pastes

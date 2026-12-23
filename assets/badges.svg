@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="36" viewBox="0 0 980 36" role="img" aria-label="Watchpost: license AGPL-3.0, Python 3.11 or later, stdlib only, no telemetry, no CDN, status pre-1.0">
+  <defs>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#16324a"/>
+      <stop offset="0.5" stop-color="#35e7ff"/>
+      <stop offset="1" stop-color="#16324a"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#35e7ff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#35e7ff" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#35e7ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="frame">
+      <rect width="980" height="36" rx="6"/>
+    </clipPath>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="979" height="35" rx="6" fill="#0a111f" stroke="#16324a"/>
+  <g clip-path="url(#frame)">
+    <rect x="-120" y="0" width="120" height="36" fill="url(#sweep)">
+      <animateTransform attributeName="transform" type="translate" from="0 0" to="1100 0" dur="8s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+  <rect x="0.5" y="0.5" width="979" height="1.2" rx="0.6" fill="url(#edge)" opacity="0.75"/>
+
+  <g font-family="'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4">
+    <circle cx="18" cy="18" r="3" fill="#35e7ff" filter="url(#glow)">
+      <animate attributeName="opacity" values="1;0.3;1" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="18" cy="18" r="3" fill="none" stroke="#35e7ff">
+      <animate attributeName="r" values="3;11" dur="2.4s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0.65;0" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+    <text x="31" y="21.5" fill="#c8d6e5" font-weight="700" letter-spacing="1.9">WATCHPOST</text>
+    <line x1="120" y1="8" x2="120" y2="28" stroke="#16324a"/>
+
+    <text x="136" y="21.5" fill="#5a7186">LICENSE</text>
+    <text x="190" y="21.5" fill="#35e7ff">AGPL-3.0</text>
+    <line x1="265" y1="8" x2="265" y2="28" stroke="#16324a"/>
+
+    <text x="281" y="21.5" fill="#5a7186">PYTHON</text>
+    <text x="335" y="21.5" fill="#35e7ff">3.11+</text>
+    <line x1="384" y1="8" x2="384" y2="28" stroke="#16324a"/>
+
+    <text x="400" y="21.5" fill="#5a7186">RUNTIME</text>
+    <text x="458" y="21.5" fill="#3ff0a8">STDLIB ONLY</text>
+    <line x1="548" y1="8" x2="548" y2="28" stroke="#16324a"/>
+
+    <text x="564" y="21.5" fill="#5a7186">TELEMETRY</text>
+    <text x="636" y="21.5" fill="#35e7ff">NONE</text>
+    <line x1="685" y1="8" x2="685" y2="28" stroke="#16324a"/>
+
+    <text x="701" y="21.5" fill="#5a7186">CDN</text>
+    <text x="729" y="21.5" fill="#ff3d81">NONE</text>
+    <line x1="778" y1="8" x2="778" y2="28" stroke="#16324a"/>
+
+    <text x="794" y="21.5" fill="#5a7186">STATUS</text>
+    <text x="844" y="21.5" fill="#ffb454">PRE-1.0</text>
+  </g>
+</svg>

@@ -1,0 +1,6 @@
+# Watchpost service checks: id, name, probe (HTTP|HTTPS|TCP), target, interval_min
+# Targets are operator-configured; the collector never sends credentials.
+edge-gw-01	edge-gw-01	HTTPS	https://example.invalid	5
+build-01	build-01	TCP	build-01.invalid:22	5
+mail-relay	mail-relay	TCP	mail-relay.invalid:587	5
+vpn-hub	vpn-hub	TCP	vpn-hub.invalid:51820	5

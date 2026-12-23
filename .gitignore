@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+data/
+*.log
+.creds*
+web/index.html
+web/wall.html
+config/federation/keys/
+config/federation/tokens/
+exports/

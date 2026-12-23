@@ -1,0 +1,30 @@
+{
+  "id": "fiber-cut",
+  "name": "Office fiber circuit cut",
+  "description": "The primary WAN fiber circuit fails and no alternate path is available.",
+  "duration_min": 720,
+  "failures": ["office-fiber"],
+  "interventions": [
+    {
+      "id": "backup-link",
+      "name": "Protect VPN hub and edge gateway behind a backup link",
+      "type": "protect",
+      "assets": ["edge-gw-01", "vpn-hub"],
+      "assumption": "A backup link keeps the edge gateway and VPN hub reachable."
+    },
+    {
+      "id": "critical-services",
+      "name": "Protect the database, portal and source control",
+      "type": "protect",
+      "assets": ["forgejo", "internal-app", "internal-db"],
+      "assumption": "The database has a protected path and the portal and source control stay available."
+    },
+    {
+      "id": "priority-path",
+      "name": "Protect the edge gateway, VPN hub and database",
+      "type": "protect",
+      "assets": ["edge-gw-01", "internal-db", "vpn-hub"],
+      "assumption": "A priority access path keeps the edge gateway, VPN hub and database reachable."
+    }
+  ]
+}

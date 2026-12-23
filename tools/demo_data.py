@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""Deterministic offline demo data for Watchpost (no network)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from watchpost.aggregate import parse_now  # noqa: E402
+from watchpost.consequence import assess as assess_consequences  # noqa: E402
+from watchpost.config import load_config  # noqa: E402
+from watchpost.correlate import correlate  # noqa: E402
+from watchpost.federation import build_bundle, import_bundle  # noqa: E402
+from watchpost.inventory import load_inventory  # noqa: E402
+from watchpost.memory import snapshot_board  # noqa: E402
+from watchpost.normalize import normalize_record  # noqa: E402
+from watchpost.schema import SchemaError, validate_event  # noqa: E402
+from watchpost.store import write_text_atomic  # noqa: E402
+
+SENTINEL = "WPSENTINEL-7f3a9c"
+ASSET_SENTINEL = "WPASSET-9c4e2b"
+
+SEED_FEEDS = """# Watchpost feed registry: id, name, kind (rss|kev), url, interval_min (1-1440)
+# Blank lines and lines starting with # are ignored.
+# The example.invalid URLs are demo sources; replace them with real feeds.
+news\tSEC NEWS WIRE\trss\thttps://example.invalid/sec-news.xml\t15
+patch\tPATCH DISPATCH\trss\thttps://example.invalid/patch.xml\t30
+kev\tCISA KEV\tkev\thttps://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json\t60
+board\tUNDERGROUND BOARD\trss\thttps://example.invalid/board.xml\t10
+adv\tVENDOR ADVISORIES\trss\thttps://example.invalid/adv.xml\t120
+inbox\tRAW INBOX\trss\thttps://example.invalid/inbox.xml\t5
+"""
+
+SEED_CHECKS = """# Watchpost service checks: id, name, probe (HTTP|HTTPS|TCP), target, interval_min
+# Targets are operator-configured; the collector never sends credentials.
+edge-gw-01\tedge-gw-01\tHTTPS\thttps://example.invalid\t5
+build-01\tbuild-01\tTCP\tbuild-01.invalid:22\t5
+mail-relay\tmail-relay\tTCP\tmail-relay.invalid:587\t5
+vpn-hub\tvpn-hub\tTCP\tvpn-hub.invalid:51820\t5
+"""
+
+SEED_ACTORS = """# Watchpost actor watchlist: handle, role, cves (comma list), tags (comma list)
+NIGHTBRIDGE\tinitial access broker\tCVE-2026-12034,CVE-2024-21762\tSD-WAN,Edge
+CINDERPACK\textortion crew\tCVE-2026-11002\tFinance,Ivanti
+GREY TIDE\tlog4j-era access broker\tCVE-2021-44228\tLog4Shell
+HELIOSTAT\tselective leaker\t\tPastes
+"""
+
+SEED_LOCATIONS = """# Optional monitored locations: id, name, lat, lon
+home\tOPS-DENVER\t39.73\t-104.98
+relay\tNODE-EU\t50.11\t8.68
+"""
+
+SEED_ASSETS = """id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
+acme-isp,Acme Transit ISP,vendor,5,Vendor Management,WAN,,https://acme-isp.example.invalid,isp|vendor,,seed
+build-01,Build Server 01,server,4,Platform Engineering,HQ Rack A,Debian 12|OpenSSH 9.6,build-01.example.invalid,build|ci,,seed
+cloud-backup,Offsite Backup Bucket,cloud,3,WPASSET-9c4e2b,Cloud Region A,,https://backup.example.invalid,backup|cloud,,seed
+edge-gw-01,Edge Gateway 01,network,5,Network Operations,HQ Edge,Edge Appliance 4.2,edge-gw-01.example.invalid,edge|perimeter,CVE-2026-11002,seed
+forgejo,Forgejo Source Control,application,4,Platform Engineering,HQ Rack B,Forgejo 9.0,https://forgejo.example.invalid,scm|development,,seed
+internal-app,Internal Portal,application,4,Business Systems,HQ Rack B,Internal Portal 3.1,https://portal.example.invalid,portal|internal,,seed
+internal-db,Internal Database,service,5,Platform Engineering,HQ Rack A,PostgreSQL 16,db.example.invalid,database|core,,seed
+isp-upstream,Upstream ISP Transport,network,5,Network Operations,WAN,,isp-upstream.example.invalid,wan|isp,,seed
+mail-relay,Mail Relay,server,3,Platform Engineering,HQ Rack A,Postfix 3.9,mail-relay.example.invalid,mail|smtp,,seed
+office-fiber,Office Fiber Circuit,network,5,Network Operations,HQ Edge,,office-fiber.example.invalid,wan|fiber,,seed
+office-power,Office Power Feed,facility,5,Facilities,HQ,,office-power.example.invalid,power|facility,,seed
+vpn-hub,VPN Hub,network,5,Network Operations,HQ Edge,Ivanti Secure Workspace 22.7,vpn-hub.example.invalid,vpn|remote-access,CVE-2026-12034,seed
+"""
+
+SEED_DEPENDENCIES = """from,to,kind,reason,source
+office-fiber,isp-upstream,depends_on,Fiber circuit rides the upstream ISP transport,seed
+isp-upstream,acme-isp,supplied_by,Transport is provided under the ISP contract,seed
+vpn-hub,office-fiber,depends_on,VPN concentrator uses the primary WAN circuit,seed
+edge-gw-01,office-fiber,depends_on,Edge gateway forwards traffic over the primary WAN circuit,seed
+forgejo,internal-db,depends_on,Stores repositories and users in the internal database,seed
+forgejo,vpn-hub,depends_on,Remote developers reach it through the VPN,seed
+internal-db,build-01,runs_on,Database host is a virtual machine on build-01,seed
+internal-db,office-fiber,depends_on,Replication and updates use the WAN circuit,seed
+mail-relay,office-fiber,depends_on,Outbound mail goes through the WAN circuit,seed
+build-01,office-power,powered_by,Rack A power feed supplies the host,seed
+internal-app,internal-db,depends_on,Portal reads and writes the internal database,seed
+cloud-backup,office-fiber,depends_on,Backups upload over the WAN circuit,seed
+"""
+
+
+SEED_ACCESS = """from,to,technique,reason,source
+edge-gw-01,vpn-hub,T1133,Reach the remote access service from the edge gateway,seed
+edge-gw-01,internal-app,T1190,Exploit the public-facing portal from the edge gateway,seed
+vpn-hub,forgejo,T1078,Authenticate to source control with compromised VPN credentials,seed
+forgejo,internal-db,T1078,Reach the internal database with credentials found in source control,seed
+forgejo,build-01,T1072,Trigger a CI job that runs on the build server,seed
+internal-app,internal-db,T1078,Reach the internal database with the portal service account,seed
+internal-db,build-01,T1021.004,Open SSH from the database host to the build server,seed
+build-01,internal-db,T1021.004,Reach the database host over SSH from the build server,seed
+build-01,mail-relay,T1021.004,Use deploy keys on the build server to reach the mail relay,seed
+"""
+
+SEED_RECOVERY = """asset_id,restore_min,reason,source
+acme-isp,1440,ISP escalation and carrier repair,seed
+build-01,240,Rebuild or restore build server,seed
+cloud-backup,480,Restore cloud backup access,seed
+edge-gw-01,180,Swap or reconfigure edge gateway,seed
+forgejo,240,Restore source control from backup,seed
+internal-app,360,Restore internal portal and verify data,seed
+internal-db,360,Restore database from backup and verify,seed
+isp-upstream,960,Carrier transport repair,seed
+mail-relay,300,Rebuild or restore mail relay,seed
+office-fiber,720,Fiber circuit repair or bypass provisioning,seed
+office-power,480,Facilities power feed repair,seed
+vpn-hub,120,Reinstall or fail over VPN hub,seed
+"""
+
+SEED_SCENARIOS = {
+    'fiber-cut.json': """{
+  "id": "fiber-cut",
+  "name": "Office fiber circuit cut",
+  "description": "The primary WAN fiber circuit fails and no alternate path is available.",
+  "duration_min": 720,
+  "failures": ["office-fiber"],
+  "interventions": [
+    {
+      "id": "backup-link",
+      "name": "Protect VPN hub and edge gateway behind a backup link",
+      "type": "protect",
+      "assets": ["edge-gw-01", "vpn-hub"],
+      "assumption": "A backup link keeps the edge gateway and VPN hub reachable."
+    },
+    {
+      "id": "critical-services",
+      "name": "Protect the database, portal and source control",
+      "type": "protect",
+      "assets": ["forgejo", "internal-app", "internal-db"],
+      "assumption": "The database has a protected path and the portal and source control stay available."
+    },
+    {
+      "id": "priority-path",
+      "name": "Protect the edge gateway, VPN hub and database",
+      "type": "protect",
+      "assets": ["edge-gw-01", "internal-db", "vpn-hub"],
+      "assumption": "A priority access path keeps the edge gateway, VPN hub and database reachable."
+    }
+  ]
+}
+""",
+    'vpn-exploit.json': """{
+  "id": "vpn-exploit",
+  "name": "VPN hub vulnerability exploited",
+  "description": "An exploited vulnerability disables the VPN hub that remote developers use.",
+  "duration_min": 240,
+  "failures": ["vpn-hub"],
+  "interventions": [
+    {
+      "id": "patch-vpn",
+      "name": "Patch the VPN hub before exploitation",
+      "type": "prevent",
+      "assets": ["vpn-hub"],
+      "assumption": "The patch removes the exploited vulnerability and the VPN hub stays up."
+    },
+    {
+      "id": "cut-path",
+      "name": "Protect source control access",
+      "type": "protect",
+      "assets": ["forgejo"],
+      "assumption": "Source control remains reachable through a separate access path."
+    }
+  ]
+}
+""",
+}
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _line(obj: dict) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def _pattern(seed: int, length: int = 24) -> str:
+    codes = []
+    for i in range(length):
+        v = (seed * 31 + i * 17) % 13
+        codes.append("2" if v == 0 else "3" if v in (5, 11) and i < length - 3 else "1")
+    return "".join(codes)
+
+
+def _health(collector: str, source: str, run_id: str, fetched_at: datetime, ok: bool,
+            result: str, interval: int, check: dict | None = None) -> dict:
+    return {
+        "v": 0, "kind": "health", "collector": collector, "source": source,
+        "run_id": run_id, "fetched_at": _iso(fetched_at), "ok": ok, "result": result,
+        "duration_ms": 42, "interval_min": interval, "check": check,
+    }
+
+
+def _raw_event(collector: str, source: str, eid: str, run_id: str, fetched_at: datetime, raw: dict) -> dict:
+    return {
+        "v": 0, "kind": "event", "collector": collector, "source": source, "id": eid,
+        "run_id": run_id, "fetched_at": _iso(fetched_at), "raw": raw,
+    }
+
+
+def _norm_event(source: str, eid: str, ts: datetime, domain: str, category: str,
+                title: str, body: str, *, tags=None, entities=None, ll=None,
+                hot=None, confidence=0.7, priv=False, collector="rss") -> dict:
+    event = {
+        "id": eid, "ts": _iso(ts), "source": source, "domain": domain,
+        "category": category, "title": title, "body": body,
+        "tags": tags or [], "entities": entities or [], "ll": ll,
+        "confidence": confidence, "priv": priv,
+        "prov": {"collector": collector, "run_id": "demo", "fetched_at": _iso(ts),
+                 "raw_ref": "demo"},
+    }
+    if hot is not None:
+        event["hot"] = hot
+    return event
+
+
+def _seed_memory(root: Path, now: datetime, raw_records: list[dict]) -> None:
+    path = root / "data" / "memory" / "outcomes.jsonl"
+    if not path.exists():
+        rows = [
+            {"id": "OUT-DEMO-001", "kind": "consequence", "subject_id": "demo-fiber-cut",
+             "observed_at": _iso(now - timedelta(minutes=30)),
+             "actual_affected": ["build-01", "cloud-backup", "edge-gw-01", "forgejo",
+                                 "internal-app", "internal-db", "mail-relay", "office-fiber", "vpn-hub"],
+             "notes": "Demo outcome: CI builds also stalled while replication recovered over the WAN."},
+            {"id": "OUT-DEMO-002", "kind": "consequence", "subject_id": "CVE-2026-11002",
+             "observed_at": _iso(now - timedelta(minutes=20)),
+             "actual_affected": ["edge-gw-01"],
+             "notes": "Demo outcome: edge gateway stayed contained during the maintenance window."},
+        ]
+        write_text_atomic(path, "".join(_line(row) for row in rows))
+    pred_path = root / "data" / "memory" / "predictions.jsonl"
+    if pred_path.exists():
+        return
+    config = load_config(root)
+    allowed = {feed.id for feed in config.feeds}
+    events = []
+    for rec in raw_records:
+        try:
+            events.append(validate_event(normalize_record(rec), allowed_sources=allowed))
+        except (SchemaError, ValueError, KeyError, TypeError):
+            continue
+    if not events:
+        return
+    inventory = load_inventory(root)
+    correlations = correlate(inventory, events)
+    assessments = assess_consequences(inventory, events, correlations)
+    if not assessments:
+        return
+    snapshot_board(
+        root,
+        {"assessments": assessments},
+        recorded_at=_iso(now - timedelta(minutes=60)),
+    )
+
+
+def _seed_federation(root: Path, now: datetime, normal_events: list[dict]) -> None:
+    path = root / "data" / "federation" / "inbox.jsonl"
+    if path.exists():
+        return
+    event = next((e for e in normal_events if e.get("id") == "demo-board-1"), None)
+    if event is None:
+        return
+    bundle = build_bundle([event], peer="demo-peer", generated_at=_iso(now))
+    import_bundle(root, bundle, received_at=_iso(now))
+
+
+def generate(root: Path, now: datetime, seed: int = 1) -> dict:
+    root = Path(root)
+    feeds_dir = root / "feeds"
+    feeds_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in (("feeds.txt", SEED_FEEDS), ("checks.txt", SEED_CHECKS),
+                       ("actors.tsv", SEED_ACTORS), ("locations.tsv", SEED_LOCATIONS),
+                       ("assets.csv", SEED_ASSETS), ("dependencies.csv", SEED_DEPENDENCIES),
+                       ("access.csv", SEED_ACCESS), ("recovery.csv", SEED_RECOVERY)):
+        path = feeds_dir / name
+        if not path.exists():
+            write_text_atomic(path, text)
+    scenarios_dir = feeds_dir / "scenarios"
+    scenarios_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in SEED_SCENARIOS.items():
+        path = scenarios_dir / name
+        if not path.exists():
+            write_text_atomic(path, text)
+
+    run_id = f"demo-{seed:04d}"
+    raw_records: list[dict] = []
+    health_lines: list[dict] = []
+
+    # RSS raw records (collector contract shape)
+    rss = [
+        ("news", "demo-news-1", 5, "Payment processor confirms breach touching 2.1M cards",
+         "<p>The processor says an attacker walked in through a third-party support tool.</p><script>alert(1)</script>",
+         ["BREACH", "FINANCE"]),
+        ("news", "demo-news-2", 110, "Bulletproof hoster seized, customers still online",
+         "Law enforcement seized the panel but hosted fronts persist.", ["INFRASTRUCTURE", "SEIZURE"]),
+        ("patch", "demo-patch-1", 190, "Edge appliance auth bypass disclosed, no patch yet",
+         "Pre-auth bypass on the management interface. Management plane off the WAN, now.",
+         ["EDGE", "0DAY", "CVE-2026-11002"]),
+        ("adv", "demo-adv-1", 300, "Vendor advisory: remote support tool update",
+         "Updates available for the remote support agent.", ["ADVISORY", "SUPPORT"]),
+        ("inbox", "demo-inbox-1", 44, "Paste site: 3 files with leaked session tokens",
+         "Session tokens for a regional bank portal, timestamped this morning.", ["PASTES", "FINANCE"]),
+    ]
+    for source, eid, mins, title, summary, cats in rss:
+        ts = now - timedelta(minutes=mins)
+        raw_records.append(_raw_event("rss", source, eid, run_id, ts, {
+            "title": title, "link": f"https://example.invalid/{eid}",
+            "summary": summary, "published": _iso(ts), "categories": cats,
+            "feed": {"title": source.upper(), "link": "https://example.invalid/"},
+        }))
+
+    # KEV raw records
+    for cve, mins, vendor, product, name, desc in (
+        ("CVE-2026-12034", 22 * 60, "Ivanti", "Secure Workspace",
+         "Ivanti Secure Workspace auth bypass",
+         "Active exploitation reported. Patch or disconnect."),
+        ("CVE-2026-11002", 30 * 60, "Edge Vendor", "Edge Appliance",
+         "Edge appliance auth bypass", "Pre-auth bypass on the management interface."),
+    ):
+        ts = now - timedelta(minutes=mins)
+        raw_records.append(_raw_event("kev", "kev", cve, run_id, ts, {
+            "cveID": cve, "vendorProject": vendor, "product": product,
+            "vulnerabilityName": name, "dateAdded": ts.date().isoformat(),
+            "shortDescription": desc, "requiredAction": "Patch or disconnect.",
+        }))
+
+    # Normalized events supplied directly in the raw stream (scene, raw, geo, sensor, net).
+    normal = [
+        _norm_event("board", "demo-board-1", now - timedelta(minutes=40), "cyber", "scene",
+                    "NIGHTBRIDGE access broker pack advertised for two payment processors",
+                    "Seller claims 140 seats, VPN and RDP only. CVE-2026-12034 mentioned.",
+                    tags=["ACCESS-BROKER", "FINANCE"], entities=["CVE-2026-12034"],
+                    ll=[48.85, 2.35], hot=74),
+        _norm_event("board", "demo-board-2", now - timedelta(minutes=80), "geo", "scene",
+                    "GREY TIDE recruitment thread for a US SECPROXY node, 4 cities",
+                    "Asks for residential connections. CVE-2021-44228 mentioned.",
+                    tags=["INFRA", "ACCESS-BROKER"], entities=["CVE-2021-44228"],
+                    ll=[40.71, -74.0], hot=51),
+        _norm_event("inbox", "demo-inbox-private", now - timedelta(minutes=150), "cyber", "raw",
+                    "HELIOSTAT paste site: 3 files with leaked session tokens",
+                    "Private handling; session tokens for a regional bank portal.",
+                    tags=["PASTES", "FINANCE"], priv=True, confidence=0.5),
+        _norm_event("inbox", "demo-sentinel", now - timedelta(minutes=60), "cyber", "raw",
+                    f"PRIVATE SENTINEL {SENTINEL} internal note",
+                    "Internal-only sentinel event; must never appear in wall output.",
+                    tags=["SENTINEL"], priv=True, confidence=0.9),
+        _norm_event("news", "demo-news-sensor", now - timedelta(minutes=410), "sensor", "scene",
+                    "AQI 168 at the operations site, wildfire smoke band",
+                    "Public sensor. HVAC recirculation recommended for the duration.",
+                    tags=["AQI", "ENV"], ll=[39.73, -104.98], hot=12),
+        _norm_event("news", "demo-news-net", now - timedelta(minutes=95), "net", "news",
+                    "BGP route leak observed on upstream transit",
+                    "Transit provider reports a short route leak affecting a regional peer.",
+                    tags=["BGP", "TRANSIT"], hot=58),
+        _norm_event("patch", "demo-patch-2", now - timedelta(minutes=230), "cyber", "vuln",
+                    "CINDERPACK extortion crew targets CVE-2026-11002 edge appliances",
+                    "Group claims access to edge appliances via CVE-2026-11002.",
+                    tags=["EXTORTION", "EDGE"], entities=["CVE-2026-11002"], hot=83),
+        _norm_event("news", "demo-news-indicator", now - timedelta(minutes=75), "cyber", "news",
+                    "SSH brute-force burst against build-01.example.invalid",
+                    "Credential stuffing against build-01.example.invalid; no success observed.",
+                    tags=["SSH", "BRUTE-FORCE"], entities=["build-01.example.invalid"], hot=45, priv=True),
+        _norm_event("news", "demo-fiber-cut", now - timedelta(minutes=90), "net", "news",
+                    "Upstream fiber cut reported for office-fiber.example.invalid",
+                    "Provider reports a cut on the primary circuit serving office-fiber.example.invalid; no restoration time given.",
+                    tags=["FIBER", "ISP", "OUTAGE"], entities=["office-fiber.example.invalid"],
+                    hot=62, priv=True),
+    ]
+    raw_records.extend(normal)
+
+    root_raw = root / "data" / "raw"
+    rss_path = root_raw / "rss.jsonl"
+    kev_path = root_raw / "kev.jsonl"
+    rss_lines = [_line(r) for r in raw_records if r.get("collector") == "rss" or "domain" in r]
+    kev_lines = [_line(r) for r in raw_records if r.get("collector") == "kev"]
+    write_text_atomic(rss_path, "".join(rss_lines))
+    write_text_atomic(kev_path, "".join(kev_lines))
+
+    # Health: rss and kev feeds.
+    base = _pattern(seed)
+    feed_health = [
+        ("rss", "news", 6, True, "ok", 15),
+        ("rss", "patch", 23, True, "slow", 30),
+        ("kev", "kev", 20, True, "ok", 60),
+        ("rss", "board", 12, True, "ok", 10),
+        ("rss", "adv", 600, True, "ok", 120),  # stale: older than 2x interval
+        ("rss", "inbox", 2, True, "ok", 5),
+    ]
+    rss_health = []
+    kev_health = []
+    for collector, source, mins, ok, result, interval in feed_health:
+        line = _health(collector, source, run_id, now - timedelta(minutes=mins), ok, result, interval)
+        line["duration_ms"] = 40 + (seed % 7)
+        if collector == "kev":
+            kev_health.append(line)
+        else:
+            rss_health.append(line)
+    write_text_atomic(root / "data" / "health" / "rss.jsonl",
+                      "".join(_line(h) for h in rss_health))
+    write_text_atomic(root / "data" / "health" / "kev.jsonl",
+                      "".join(_line(h) for h in kev_health))
+
+    # Checks health: three samples per target, one DOWN at the end for mail-relay.
+    check_rows = [
+        ("edge-gw-01", "HTTPS", [41, 44, 40], "UP"),
+        ("build-01", "TCP", [9, 10, 9], "UP"),
+        ("mail-relay", "TCP", [70, 66, None], "DOWN"),
+        ("vpn-hub", "TCP", [14, 15, 14], "UP"),
+    ]
+    check_lines = []
+    for cid, probe, samples, state in check_rows:
+        for i, ms in enumerate(samples):
+            when = now - timedelta(minutes=(len(samples) - 1 - i) * 5 + 1)
+            uptime = ms is not None
+            line = _health("checks", cid, run_id, when, uptime,
+                           "ok" if uptime else "down", 5,
+                           check={"probe": probe, "state": "UP" if uptime else "DOWN",
+                                  "ms": ms})
+            check_lines.append(line)
+    write_text_atomic(root / "data" / "health" / "checks.jsonl",
+                      "".join(_line(h) for h in check_lines))
+
+    _seed_memory(root, now, raw_records)
+    _seed_federation(root, now, normal)
+
+    return {"raw": len(rss_lines) + len(kev_lines), "health": len(rss_health) + len(kev_health) + len(check_lines),
+            "sentinel": SENTINEL, "assets": len(SEED_ASSETS.splitlines()) - 1,
+            "asset_sentinel": ASSET_SENTINEL}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Write deterministic Watchpost demo data.")
+    parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument("--now", default=None)
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args(argv)
+    try:
+        now = parse_now(args.now)
+        summary = generate(Path(args.root), now, args.seed)
+    except Exception as exc:
+        print(f"demo_data: error: {exc}", file=sys.stderr)
+        return 1
+    print(f"demo: raw={summary['raw']} health={summary['health']} sentinel={summary['sentinel']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

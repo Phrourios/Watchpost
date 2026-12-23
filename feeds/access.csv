@@ -1,0 +1,10 @@
+from,to,technique,reason,source
+edge-gw-01,vpn-hub,T1133,Reach the remote access service from the edge gateway,seed
+edge-gw-01,internal-app,T1190,Exploit the public-facing portal from the edge gateway,seed
+vpn-hub,forgejo,T1078,Authenticate to source control with compromised VPN credentials,seed
+forgejo,internal-db,T1078,Reach the internal database with credentials found in source control,seed
+forgejo,build-01,T1072,Trigger a CI job that runs on the build server,seed
+internal-app,internal-db,T1078,Reach the internal database with the portal service account,seed
+internal-db,build-01,T1021.004,Open SSH from the database host to the build server,seed
+build-01,internal-db,T1021.004,Reach the database host over SSH from the build server,seed
+build-01,mail-relay,T1021.004,Use deploy keys on the build server to reach the mail relay,seed

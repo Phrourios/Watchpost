@@ -1,0 +1,13 @@
+asset_id,restore_min,reason,source
+acme-isp,1440,ISP escalation and carrier repair,seed
+build-01,240,Rebuild or restore build server,seed
+cloud-backup,480,Restore cloud backup access,seed
+edge-gw-01,180,Swap or reconfigure edge gateway,seed
+forgejo,240,Restore source control from backup,seed
+internal-app,360,Restore internal portal and verify data,seed
+internal-db,360,Restore database from backup and verify,seed
+isp-upstream,960,Carrier transport repair,seed
+mail-relay,300,Rebuild or restore mail relay,seed
+office-fiber,720,Fiber circuit repair or bypass provisioning,seed
+office-power,480,Facilities power feed repair,seed
+vpn-hub,120,Reinstall or fail over VPN hub,seed

@@ -1,0 +1,2461 @@
+// Watchpost // operations terminal. Zero dependencies, zero network calls.
+// Data contract: window.WP_PAYLOAD (board.json or wall.json) and optional window.WP_WALL.
+// No built-in data: an absent payload renders an explicit empty state.
+"use strict";
+
+/* ---------------- helpers ---------------- */
+const $q = (s) => document.querySelector(s);
+const pad = (n) => String(n).padStart(2, "0");
+const NOW = Date.now();
+function el(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)){
+    if (v === null || v === undefined) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()){
+    if (k === null || k === undefined || k === false) continue;
+    e.append(typeof k === "object" ? k : document.createTextNode(String(k)));
+  }
+  return e;
+}
+const NS = "http://www.w3.org/2000/svg";
+function svEl(tag, attrs, ...kids){
+  const e = document.createElementNS(NS, tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) if (v !== null) e.setAttribute(k, v);
+  for (const k of kids.flat()) if (k) e.append(k);
+  return e;
+}
+function icon(d){ return svEl("path", { d, fill: "none", stroke: "currentColor", "stroke-width": "1.6",
+  "stroke-linecap": "round", "stroke-linejoin": "round" }); }
+function svgI(d){ const s = svEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, icon(d)); return s; }
+const fmtAge = (m) => {
+  if (m === null || m === undefined || !isFinite(m)) return "NEVER";
+  return m < 60 ? m + "m" : (m < 1440 ? Math.floor(m / 60) + "h" + pad(Math.floor(m % 60)) + "m" : Math.floor(m / 1440) + "d");
+};
+const fmtAgeAgo = (m) => { const a = fmtAge(m); return a === "NEVER" ? a : a + " AGO"; };
+const agoMin = (ts) => Math.max(0, Math.round((Date.now() - ts) / 6e4));
+function fmtKm(km){ return km < 900 ? Math.round(km) + " km" : (km / 111).toFixed(0) + " nm*"; } // *rough, for ring labels
+function havKm(a, b){
+  const R = 6371, toR = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * toR, dLon = (b[1] - a[1]) * toR;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function catColors(){
+  const s = getComputedStyle(document.documentElement), v = (n) => s.getPropertyValue(n).trim();
+  return { news: v("--cyan") || "#35e7ff", vuln: v("--mag") || "#ff3d81", scene: v("--amber") || "#ffb454", raw: v("--dim") || "#5a7186" };
+}
+const TCON_COLORS = ["#2ee6a8", "#7ddb6c", "#ffb454", "#ff8f4d", "#ff4d6a"];
+
+/* ---------------- payload ---------------- */
+const WP = window.WP_PAYLOAD || null;
+const WALL_ONLY = window.WP_WALL === true || (WP && WP.wall === true) || location.pathname === "/wall";
+const NODE = (WP && typeof WP.node === "string" && WP.node) ? WP.node : "POST-01";
+const BUILD = (WP && typeof WP.build === "number" && isFinite(WP.build)) ? WP.build : 0;
+const CATS = ["news", "vuln", "scene", "raw"];
+const DOMS = ["cyber", "geo", "net", "sensor"];
+const normCat = (c) => CATS.includes(c) ? c : "raw";
+const normDom = (d) => DOMS.includes(d) ? d : "cyber";
+function normLl(v){
+  return Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number" &&
+    isFinite(v[0]) && isFinite(v[1]) ? [v[0], v[1]] : null;
+}
+const strOr = (v, d) => typeof v === "string" ? v : (d === undefined ? "" : d);
+const strList = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.length > 0) : [];
+const numOr = (v, d) => (typeof v === "number" && isFinite(v)) ? v : d;
+const clampInt = (v, lo, hi, d) => Math.max(lo, Math.min(hi, Math.round(numOr(v, d))));
+const clamp01 = (v) => Math.max(0, Math.min(1, numOr(v, 0)));
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+const intOr = (v, d) => Math.max(0, Math.round(numOr(v, d)));
+const countOr = (v, d) => Array.isArray(v) ? v.length : intOr(v, d);
+const countFromIds = (v) => Array.isArray(v) ? v.length : intOr(v, 0);
+function msNum(v){
+  if (typeof v === "number" && isFinite(v)) return v < 1e12 ? v * 1000 : v;
+  if (typeof v === "string" && v){ const t = Date.parse(v); if (isFinite(t)) return t; }
+  return 0;
+}
+function normCorr(c){
+  if (!c || typeof c !== "object") return null;
+  const cls = strOr(c.classification, "").trim();
+  return {
+    asset_id: strOr(c.asset_id, ""),
+    event_id: strOr(c.event_id, ""),
+    rule: strOr(c.rule, ""),
+    classification: cls || "CORRELATED",
+    confidence: clamp01(c.confidence),
+    evidence: strOr(c.evidence, ""),
+    title: strOr(c.title, ""),
+    ts: msNum(c.ts),
+    hot: numOr(c.hot, 0),
+    category: normCat(c.category),
+    source: strOr(c.source, ""),
+  };
+}
+function normDependency(d){
+  if (!d || typeof d !== "object") return null;
+  return { id: strOr(d.id, ""), kind: strOr(d.kind, ""), reason: strOr(d.reason, "") };
+}
+function normImpact(i){
+  if (!i || typeof i !== "object") return null;
+  return {
+    asset_id: strOr(i.asset_id, ""),
+    depth: clampInt(i.depth, 0, 99, 0),
+    path: strList(i.path),
+    criticality: clampInt(i.criticality, 0, 5, 0),
+  };
+}
+function normAsset(a){
+  if (!a || typeof a !== "object") return null;
+  const id = strOr(a.id, "");
+  if (!id) return null;
+  const name = strOr(a.name, "") || id;
+  return {
+    id,
+    name,
+    kind: strOr(a.kind, "") || "asset",
+    criticality: clampInt(a.criticality, 1, 5, 1),
+    owner: strOr(a.owner, ""),
+    location: strOr(a.location, ""),
+    software: strList(a.software),
+    indicators: strList(a.indicators),
+    tags: strList(a.tags),
+    cves: strList(a.cves),
+    source: strOr(a.source, ""),
+    dependencies: Array.isArray(a.dependencies) ? a.dependencies.map(normDependency).filter(Boolean) : [],
+    dependents: strList(a.dependents),
+    impact: Array.isArray(a.impact) ? a.impact.map(normImpact).filter(Boolean) : [],
+    correlations: Array.isArray(a.correlations) ? a.correlations.map(normCorr).filter(Boolean) : [],
+  };
+}
+function normEdge(e){
+  if (!e || typeof e !== "object") return null;
+  const from = strOr(e.from, ""), to = strOr(e.to, "");
+  if (!from || !to) return null;
+  return { from, to, kind: strOr(e.kind, ""), reason: strOr(e.reason, ""), source: strOr(e.source, "") };
+}
+function normAttackPath(p){
+  if (!isObj(p)) return null;
+  const entry = strOr(p.entry, ""), target = strOr(p.target, ""), path = strList(p.path);
+  if (!entry && !target && !path.length) return null;
+  return {
+    entry, target, path,
+    techniques: strList(p.techniques),
+    depth: clampInt(p.depth, 0, 99, 0),
+    target_criticality: clampInt(p.target_criticality, 0, 5, 0),
+    classification: strOr(p.classification, "").trim() || "SIMULATED",
+    assumptions: strList(p.assumptions),
+  };
+}
+function normIncidentBasis(x){
+  if (!isObj(x)) return null;
+  const a = strOr(x.a, ""), b = strOr(x.b, ""), shared = strList(x.shared_assets);
+  if (!a && !b && !shared.length) return null;
+  return { a, b, shared_assets: shared };
+}
+function normIncidentEvent(e){
+  if (!isObj(e)) return null;
+  let matched = strList(e.matched_assets);
+  if (!matched.length && Array.isArray(e.matched)) matched = strList(e.matched);
+  let impacted = strList(e.impacted_assets);
+  if (!impacted.length && Array.isArray(e.impacted)){
+    impacted = e.impacted.map((x) => isObj(x) ? strOr(x.asset_id, "") : strOr(x, "")).filter(Boolean);
+  }
+  const eventId = strOr(e.event_id, "") || strOr(e.id, "");
+  const title = strOr(e.title, "");
+  if (!eventId && !title && !matched.length && !impacted.length) return null;
+  return {
+    event_id: eventId,
+    title,
+    ts: msNum(e.ts),
+    hot: numOr(e.hot, 0),
+    category: strOr(e.category, ""),
+    source: strOr(e.source, ""),
+    matched_assets: matched,
+    impacted_assets: impacted,
+  };
+}
+function normIncident(x){
+  if (!isObj(x)) return null;
+  const id = strOr(x.id, "");
+  const events = Array.isArray(x.events) ? x.events.map(normIncidentEvent).filter(Boolean) : [];
+  let eventIds = strList(x.event_ids);
+  if (!eventIds.length) eventIds = events.map((e) => e.event_id).filter(Boolean);
+  const basis = Array.isArray(x.basis) ? x.basis.map(normIncidentBasis).filter(Boolean) : [];
+  let shared = strList(x.shared_assets);
+  if (!shared.length && basis.length){
+    const seen = new Set();
+    shared = [];
+    for (const row of basis) for (const a of row.shared_assets) if (!seen.has(a)){ seen.add(a); shared.push(a); }
+  }
+  const impacted = strList(x.impacted_assets);
+  let affected = strList(x.affected_assets);
+  if (!affected.length){
+    const seen = new Set();
+    for (const a of [...shared, ...impacted, ...events.flatMap((e) => e.matched_assets)]){
+      if (!seen.has(a)){ seen.add(a); affected.push(a); }
+    }
+  }
+  if (!id && !events.length && !eventIds.length && !affected.length && !impacted.length && !shared.length) return null;
+  return {
+    id,
+    classification: strOr(x.classification, "").trim() || "INFERRED",
+    event_ids: eventIds,
+    events,
+    basis,
+    shared_assets: shared,
+    affected_assets: affected,
+    impacted_assets: impacted,
+    critical_impacted: clampInt(x.critical_impacted, 0, 9999, 0),
+    max_depth: clampInt(x.max_depth, 0, 99, 0),
+    spofs: strList(x.spofs),
+    window_hours: numOr(x.window_hours, 0),
+    assumptions: strList(x.assumptions),
+  };
+}
+function normScenarioImpact(im){
+  if (!isObj(im)) return null;
+  const assetId = strOr(im.asset_id, "");
+  if (!assetId) return null;
+  return {
+    asset_id: assetId,
+    depth: clampInt(im.depth, 0, 99, 0),
+    path: strList(im.path),
+    criticality: clampInt(im.criticality, 0, 5, 0),
+    via: strList(im.via),
+  };
+}
+function normScenarioResult(r){
+  const raw = isObj(r) ? r : {};
+  const impacted = Array.isArray(raw.impacted) ? raw.impacted.map(normScenarioImpact).filter(Boolean) : [];
+  const affected = strList(raw.affected);
+  const failed = strList(raw.failed);
+  const maxDepth = impacted.reduce((m, row) => Math.max(m, row.depth), 0);
+  const critFromImpacted = impacted.filter((row) => row.criticality >= 4).length;
+  return {
+    failed,
+    prevented: countFromIds(raw.prevented),
+    protected: countFromIds(raw.protected),
+    impacted,
+    affected,
+    affected_count: countOr(raw.affected_count, affected.length),
+    impacted_count: countOr(raw.impacted_count, impacted.length),
+    critical_affected: countOr(raw.critical_affected, critFromImpacted),
+    max_depth: clampInt(raw.max_depth, 0, 99, maxDepth),
+    spofs: strList(raw.spofs),
+    classification: strOr(raw.classification, "").trim() || "SIMULATED",
+  };
+}
+function normIntervention(iv){
+  if (!isObj(iv)) return null;
+  const id = strOr(iv.id, ""), name = strOr(iv.name, "");
+  if (!id && !name) return null;
+  const red = isObj(iv.reduction) ? iv.reduction : {};
+  return {
+    id, name,
+    type: strOr(iv.type, ""),
+    assets: strList(iv.assets),
+    assumption: strOr(iv.assumption, ""),
+    result: normScenarioResult(iv.result),
+    reduction: { affected: Math.round(numOr(red.affected, 0)), critical: Math.round(numOr(red.critical, 0)) },
+    best: iv.best === true,
+  };
+}
+function normScenario(sc){
+  if (!isObj(sc)) return null;
+  const id = strOr(sc.id, ""), name = strOr(sc.name, "");
+  if (!id && !name) return null;
+  const interventions = Array.isArray(sc.interventions) ? sc.interventions.map(normIntervention).filter(Boolean) : [];
+  let best = (typeof sc.best_intervention === "string" && sc.best_intervention) ? sc.best_intervention : null;
+  if (!best){ const b = interventions.find((iv) => iv.best); if (b && b.id) best = b.id; }
+  const durRaw = intOr(sc.duration_min, 720);
+  const durationMin = durRaw > 0 ? durRaw : 720;
+  return {
+    id, name,
+    description: strOr(sc.description, ""),
+    failures: strList(sc.failures),
+    classification: strOr(sc.classification, "").trim() || "SIMULATED",
+    baseline: normScenarioResult(sc.baseline),
+    interventions,
+    best_intervention: best,
+    assumptions: strList(sc.assumptions),
+    duration_min: durationMin,
+    recovery: normRecovery(sc.recovery, durationMin),
+  };
+}
+function nullableInt(v){
+  return (typeof v === "number" && isFinite(v)) ? Math.max(0, Math.round(v)) : null;
+}
+function normRecoveryAsset(a){
+  if (!isObj(a)) return null;
+  const assetId = strOr(a.asset_id, "");
+  if (!assetId) return null;
+  const st = strOr(a.status, "").trim();
+  return {
+    asset_id: assetId,
+    direct_failed: a.direct_failed === true,
+    criticality: clampInt(a.criticality, 0, 5, 0),
+    recovered_at_min: nullableInt(a.recovered_at_min),
+    status: (st === "recovered" || st === "after_horizon" || st === "unknown") ? st : "unknown",
+    downtime_min: intOr(a.downtime_min, 0),
+    critical: a.critical === true,
+  };
+}
+function normTimelineRow(t){
+  if (!isObj(t)) return null;
+  const down = strList(t.down);
+  const crit = strList(t.critical_down);
+  return {
+    minute: intOr(t.minute, 0),
+    down,
+    down_count: countOr(t.down_count, down.length),
+    critical_down: crit,
+    critical_count: countOr(t.critical_count, crit.length),
+  };
+}
+function normVariant(v){
+  if (!isObj(v)) return null;
+  const assets = Array.isArray(v.assets) ? v.assets.map(normRecoveryAsset).filter(Boolean) : [];
+  const timeline = Array.isArray(v.timeline) ? v.timeline.map(normTimelineRow).filter(Boolean) : [];
+  return {
+    affected: strList(v.affected),
+    failed: strList(v.failed),
+    assets,
+    timeline,
+    downtime_minutes: intOr(v.downtime_minutes, 0),
+    critical_downtime_minutes: intOr(v.critical_downtime_minutes, 0),
+    asset_hours: Math.max(0, numOr(v.asset_hours, 0)),
+    critical_asset_hours: Math.max(0, numOr(v.critical_asset_hours, 0)),
+    first_recovery_min: nullableInt(v.first_recovery_min),
+    full_recovery_min: nullableInt(v.full_recovery_min),
+    unrecovered: strList(v.unrecovered),
+    unknown_recovery: strList(v.unknown_recovery),
+    classification: strOr(v.classification, "").trim() || "SIMULATED",
+  };
+}
+function normRecoveryIntervention(iv){
+  if (!isObj(iv)) return null;
+  const id = strOr(iv.id, ""), name = strOr(iv.name, "");
+  if (!id && !name) return null;
+  return {
+    id, name,
+    type: strOr(iv.type, ""),
+    result: normVariant(iv.result),
+    downtime_reduction_minutes: intOr(iv.downtime_reduction_minutes, 0),
+    critical_downtime_reduction_minutes: intOr(iv.critical_downtime_reduction_minutes, 0),
+  };
+}
+function normRecovery(r, fallbackHorizon){
+  if (!isObj(r)) return null;
+  const fallback = intOr(fallbackHorizon, 720);
+  const horizon = intOr(r.horizon_min, fallback > 0 ? fallback : 720);
+  return {
+    scenario_id: strOr(r.scenario_id, ""),
+    horizon_min: horizon > 0 ? horizon : (fallback > 0 ? fallback : 720),
+    baseline: normVariant(r.baseline),
+    interventions: Array.isArray(r.interventions) ? r.interventions.map(normRecoveryIntervention).filter(Boolean) : [],
+    best_downtime_intervention: (typeof r.best_downtime_intervention === "string" && r.best_downtime_intervention) ? r.best_downtime_intervention : null,
+    classification: strOr(r.classification, "").trim() || "SIMULATED",
+    assumptions: strList(r.assumptions),
+  };
+}
+function normMemoryComparison(c){
+  if (!isObj(c)) return null;
+  const outcomeId = strOr(c.outcome_id, ""), predictionId = strOr(c.prediction_id, "");
+  const kind = strOr(c.kind, ""), subjectId = strOr(c.subject_id, "");
+  const predicted = strList(c.predicted_affected), actual = strList(c.actual_affected);
+  let missed = strList(c.missed_affected);
+  if (!Array.isArray(c.missed_affected) && predicted.length && actual.length)
+    missed = actual.filter((id) => !predicted.includes(id));
+  let falseAff = strList(c.false_affected);
+  if (!Array.isArray(c.false_affected) && predicted.length && actual.length)
+    falseAff = predicted.filter((id) => !actual.includes(id));
+  if (!outcomeId && !predictionId && !kind && !subjectId && !predicted.length && !actual.length && !missed.length && !falseAff.length) return null;
+  const st = strOr(c.status, "").trim().toLowerCase();
+  return {
+    outcome_id: outcomeId,
+    prediction_id: predictionId,
+    kind, subject_id: subjectId,
+    observed_at: msNum(c.observed_at),
+    predicted_affected: predicted,
+    actual_affected: actual,
+    missed_affected: missed,
+    false_affected: falseAff,
+    status: st === "match" ? "match" : (st === "mismatch" ? "mismatch" : "unknown"),
+    notes: strOr(c.notes, ""),
+  };
+}
+function normMemoryCorrection(c){
+  if (!isObj(c)) return null;
+  const id = strOr(c.id, ""), outcomeId = strOr(c.outcome_id, ""), predictionId = strOr(c.prediction_id, "");
+  const kind = strOr(c.kind, ""), subjectId = strOr(c.subject_id, ""), assetId = strOr(c.asset_id, "");
+  const suggestion = strOr(c.suggestion, "");
+  if (!id && !outcomeId && !predictionId && !kind && !subjectId && !assetId && !suggestion) return null;
+  return {
+    id, outcome_id: outcomeId, prediction_id: predictionId, kind, subject_id: subjectId,
+    type: strOr(c.type, "").trim(),
+    asset_id: assetId, suggestion,
+    review_only: true,
+  };
+}
+function normFederationItem(it){
+  if (!isObj(it)) return null;
+  const id = strOr(it.id, ""), peer = strOr(it.peer, "");
+  const domain = strOr(it.domain, ""), category = strOr(it.category, "");
+  if (!id && !peer && !domain && !category) return null;
+  return {
+    id, peer,
+    received_at: msNum(it.received_at),
+    origin_generated_at: msNum(it.origin_generated_at),
+    ts: msNum(it.ts),
+    domain, category,
+    hot: numOr(it.hot, 0),
+  };
+}
+function nullableNum(v){
+  return (typeof v === "number" && isFinite(v)) ? v : null;
+}
+function normBacktestComparison(c){
+  if (!isObj(c)) return null;
+  const outcomeId = strOr(c.outcome_id, ""), predictionId = strOr(c.prediction_id, "");
+  const kind = strOr(c.kind, ""), subjectId = strOr(c.subject_id, "");
+  const predicted = strList(c.predicted_affected), actual = strList(c.actual_affected);
+  let missed = strList(c.missed_affected);
+  if (!Array.isArray(c.missed_affected) && predicted.length && actual.length)
+    missed = actual.filter((id) => !predicted.includes(id));
+  let falseAff = strList(c.false_affected);
+  if (!Array.isArray(c.false_affected) && predicted.length && actual.length)
+    falseAff = predicted.filter((id) => !actual.includes(id));
+  if (!outcomeId && !predictionId && !kind && !subjectId && !predicted.length && !actual.length) return null;
+  const st = strOr(c.status, "").trim().toLowerCase();
+  const counts = isObj(c.asset_counts) ? c.asset_counts : {};
+  return {
+    outcome_id: outcomeId,
+    prediction_id: predictionId,
+    kind, subject_id: subjectId,
+    prediction_recorded_at: msNum(c.prediction_recorded_at),
+    observed_at: msNum(c.observed_at),
+    lead_minutes: intOr(c.lead_minutes, 0),
+    predicted_affected: predicted,
+    actual_affected: actual,
+    missed_affected: missed,
+    false_affected: falseAff,
+    status: st === "match" ? "match" : (st === "mismatch" ? "mismatch" : "unknown"),
+    confidence: nullableNum(c.confidence),
+    notes: strOr(c.notes, ""),
+    asset_counts: {
+      true_positive: intOr(counts.true_positive, 0),
+      false_positive: intOr(counts.false_positive, 0),
+      false_negative: intOr(counts.false_negative, 0),
+    },
+  };
+}
+function normBacktestCorrection(c){
+  if (!isObj(c)) return null;
+  const id = strOr(c.id, ""), outcomeId = strOr(c.outcome_id, "");
+  const predictionId = strOr(c.prediction_id, "");
+  const kind = strOr(c.kind, ""), subjectId = strOr(c.subject_id, "");
+  const assetId = strOr(c.asset_id, ""), suggestion = strOr(c.suggestion, "");
+  if (!id && !outcomeId && !predictionId && !kind && !subjectId && !assetId && !suggestion) return null;
+  return {
+    id, outcome_id: outcomeId, prediction_id: predictionId, kind, subject_id: subjectId,
+    type: strOr(c.type, "").trim(), asset_id: assetId, suggestion,
+    review_only: true,
+  };
+}
+function normCalibrationBin(b){
+  if (!isObj(b)) return null;
+  const label = strOr(b.label, "");
+  if (!label && b.lower === undefined && b.upper === undefined) return null;
+  const st = strOr(b.status, "").trim().toLowerCase();
+  return {
+    label: label || "BIN",
+    lower: numOr(b.lower, 0),
+    upper: numOr(b.upper, 1),
+    upper_inclusive: b.upper_inclusive === true,
+    compared: intOr(b.compared, 0),
+    matched: intOr(b.matched, 0),
+    mismatched: intOr(b.mismatched, 0),
+    status: st === "observing_only" ? "observing_only" : "insufficient_data",
+    observed_match_fraction: nullableNum(b.observed_match_fraction),
+  };
+}
+function normCalibration(raw){
+  if (!isObj(raw)) return { present: false, status: "insufficient_data", min_bin_sample: 0,
+    bins: [], confidence_missing: 0, accuracy_claim: false, caveat: "" };
+  const st = strOr(raw.status, "").trim().toLowerCase();
+  return {
+    present: true,
+    status: st === "observing_only" ? "observing_only" : "insufficient_data",
+    min_bin_sample: intOr(raw.min_bin_sample, 0),
+    bins: Array.isArray(raw.bins) ? raw.bins.map(normCalibrationBin).filter(Boolean) : [],
+    confidence_missing: intOr(raw.confidence_missing, 0),
+    accuracy_claim: raw.accuracy_claim === true,
+    caveat: strOr(raw.caveat, ""),
+  };
+}
+function normBacktestSummary(raw){
+  const r = isObj(raw) ? raw : {};
+  const counts = isObj(r.asset_counts) ? r.asset_counts : {};
+  const leads = isObj(r.lead_minutes) ? r.lead_minutes : {};
+  const st = strOr(r.validation_status, "").trim().toLowerCase();
+  const cal = strOr(r.calibration_status, "").trim().toLowerCase();
+  return {
+    predictions: intOr(r.predictions, 0),
+    outcomes: intOr(r.outcomes, 0),
+    compared: intOr(r.compared, 0),
+    matched: intOr(r.matched, 0),
+    mismatched: intOr(r.mismatched, 0),
+    skipped_lookahead: intOr(r.skipped_lookahead, 0),
+    unmatched_outcomes: intOr(r.unmatched_outcomes, 0),
+    corrections: intOr(r.corrections, 0),
+    min_validation_sample: intOr(r.min_validation_sample, 0),
+    validation_status: st === "observing_only" ? "observing_only" : (st || "unvalidated"),
+    calibration_status: cal === "observing_only" ? "observing_only" : (cal || "unvalidated"),
+    accuracy_claim: r.accuracy_claim === true,
+    caveat: strOr(r.caveat, ""),
+    as_of: msNum(r.as_of),
+    asset_counts: {
+      true_positive: intOr(counts.true_positive, 0),
+      false_positive: intOr(counts.false_positive, 0),
+      false_negative: intOr(counts.false_negative, 0),
+    },
+    lead_minutes: {
+      min: nullableNum(leads.min),
+      median: nullableNum(leads.median),
+      max: nullableNum(leads.max),
+    },
+  };
+}
+function normFederationKey(k){
+  if (!isObj(k)) return null;
+  const id = strOr(k.id, "");
+  if (!id) return null;
+  const st = strOr(k.status, "").trim().toLowerCase();
+  return {
+    id,
+    status: (st === "active" || st === "retired" || st === "revoked") ? st : "unknown",
+    created_at: msNum(k.created_at),
+    peer: strOr(k.peer, ""),
+    fingerprint: strOr(k.fingerprint, ""),
+    has_file: k.has_file === true,
+  };
+}
+function normFederationPeer(p){
+  if (!isObj(p)) return null;
+  const name = strOr(p.name, "");
+  if (!name) return null;
+  return {
+    name,
+    inbox_url: strOr(p.inbox_url, ""),
+    bundle_url: strOr(p.bundle_url, ""),
+    token_configured: p.token_configured === true,
+    key_ids: strList(p.key_ids),
+  };
+}
+function normFederationStatus(raw){
+  if (!isObj(raw)) return { present: false, local_peer: "", local_key_id: "", keys: [], peers: [] };
+  return {
+    present: true,
+    local_peer: strOr(raw.local_peer, ""),
+    local_key_id: strOr(raw.local_key_id, ""),
+    keys: Array.isArray(raw.keys) ? raw.keys.map(normFederationKey).filter(Boolean) : [],
+    peers: Array.isArray(raw.peers) ? raw.peers.map(normFederationPeer).filter(Boolean) : [],
+  };
+}
+const rawItems = (WP && Array.isArray(WP.items)) ? WP.items : [];
+const items = rawItems.filter((i) => i && typeof i === "object").map((i) => ({
+  ...i,
+  id: typeof i.id === "string" ? i.id : "",
+  src: typeof i.src === "string" ? i.src : "",
+  cat: normCat(i.cat),
+  dom: normDom(i.dom),
+  title: typeof i.title === "string" ? i.title : "",
+  body: typeof i.body === "string" ? i.body : "",
+  ts: typeof i.ts === "number" && isFinite(i.ts) ? (i.ts < 1e12 ? i.ts * 1000 : i.ts) : 0,
+  hot: typeof i.hot === "number" && isFinite(i.hot) ? i.hot : 0,
+  tags: Array.isArray(i.tags) ? i.tags.filter((t) => typeof t === "string") : [],
+  entities: Array.isArray(i.entities) ? i.entities.filter((t) => typeof t === "string") : [],
+  actor: typeof i.actor === "string" && i.actor ? i.actor : null,
+  ll: normLl(i.ll),
+  priv: i.priv === true,
+  classification: typeof i.classification === "string" && i.classification ? i.classification : "OBSERVED",
+  matched_assets: strList(i.matched_assets),
+}));
+const feeds = (WP && Array.isArray(WP.feeds)) ? WP.feeds.filter((f) => f && typeof f === "object") : [];
+const services = (WP && Array.isArray(WP.services)) ? WP.services.filter((s) => s && typeof s === "object") : [];
+const actors = (WP && Array.isArray(WP.actors)) ? WP.actors.filter((a) => a && typeof a === "object") : [];
+const locations = (WP && Array.isArray(WP.locations)) ? WP.locations.filter((l) => l && typeof l === "object") : [];
+const rawHist = (WP && WP.hist && typeof WP.hist === "object") ? WP.hist : {};
+const hist = {
+  news: Array.isArray(rawHist.news) ? rawHist.news : [],
+  vuln: Array.isArray(rawHist.vuln) ? rawHist.vuln : [],
+  scene: Array.isArray(rawHist.scene) ? rawHist.scene : [],
+  raw: Array.isArray(rawHist.raw) ? rawHist.raw : [],
+};
+const assets = (WP && Array.isArray(WP.assets) ? WP.assets : []).map(normAsset).filter(Boolean);
+const rawAssetEdges = (WP && Array.isArray(WP.asset_edges) ? WP.asset_edges : []).map(normEdge).filter(Boolean);
+const assetEdges = rawAssetEdges.length ? rawAssetEdges : assets.flatMap((a) =>
+  a.dependencies.filter((d) => d.id).map((d) => ({ from: a.id, to: d.id, kind: d.kind, reason: d.reason, source: a.source })));
+const rawCorrelations = (WP && Array.isArray(WP.correlations) ? WP.correlations : []).map(normCorr).filter(Boolean);
+const correlations = (() => {
+  const src = rawCorrelations.length ? rawCorrelations : assets.flatMap((a) => a.correlations);
+  const seen = new Set(), out = [];
+  for (const c of src){
+    const key = c.asset_id + "|" + c.event_id + "|" + c.rule;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+})();
+const assetSummary = (() => {
+  const raw = (WP && WP.asset_summary && typeof WP.asset_summary === "object" && !Array.isArray(WP.asset_summary)) ? WP.asset_summary : {};
+  const byKind = {};
+  const rawKind = (raw.by_kind && typeof raw.by_kind === "object" && !Array.isArray(raw.by_kind)) ? raw.by_kind : null;
+  if (rawKind) for (const [k, v] of Object.entries(rawKind)) if (typeof v === "number" && isFinite(v)) byKind[String(k)] = v;
+  if (!Object.keys(byKind).length) for (const a of assets) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
+  const correlatedIds = new Set(correlations.map((c) => c.asset_id).filter(Boolean));
+  return {
+    total: Math.max(0, Math.round(numOr(raw.total, assets.length))),
+    critical: Math.max(0, Math.round(numOr(raw.critical, assets.filter((a) => a.criticality >= 4).length))),
+    correlated_assets: Math.max(0, Math.round(numOr(raw.correlated_assets, correlatedIds.size))),
+    correlations: Math.max(0, Math.round(numOr(raw.correlations, correlations.length))),
+    by_kind: byKind,
+    spofs: strList(raw.spofs),
+  };
+})();
+const assetById = new Map(assets.map((a) => [a.id, a]));
+const assetName = (id) => { const a = assetById.get(id); return a ? a.name : (id || "?"); };
+const attackPaths = ((WP && Array.isArray(WP.attack_paths)) ? WP.attack_paths : []).map(normAttackPath).filter(Boolean);
+const attackSummary = (() => {
+  const raw = (WP && isObj(WP.attack_summary)) ? WP.attack_summary : {};
+  const uniq = (vals) => { const seen = new Set(), out = []; for (const v of vals) if (v && !seen.has(v)){ seen.add(v); out.push(v); } return out; };
+  const entries = strList(raw.entries).length ? strList(raw.entries) : uniq(attackPaths.map((p) => p.entry));
+  const targets = strList(raw.targets).length ? strList(raw.targets) : uniq(attackPaths.map((p) => p.target));
+  const techniques = strList(raw.techniques).length ? strList(raw.techniques) : uniq(attackPaths.flatMap((p) => p.techniques));
+  const maxDepth = attackPaths.reduce((m, p) => Math.max(m, p.depth), 0);
+  return {
+    paths: countOr(raw.paths, attackPaths.length),
+    entries, targets,
+    max_depth: clampInt(raw.max_depth, 0, 99, maxDepth),
+    techniques,
+  };
+})();
+const incidents = ((WP && Array.isArray(WP.incidents)) ? WP.incidents : []).map(normIncident).filter(Boolean);
+const incidentSummary = (() => {
+  const raw = (WP && isObj(WP.incident_summary)) ? WP.incident_summary : {};
+  let events = 0, maxDepth = 0;
+  const affected = new Set();
+  for (const inc of incidents){
+    events += Math.max(inc.events.length, inc.event_ids.length);
+    for (const a of inc.affected_assets) affected.add(a);
+    for (const a of inc.impacted_assets) affected.add(a);
+    maxDepth = Math.max(maxDepth, inc.max_depth);
+  }
+  return {
+    count: countOr(raw.count, incidents.length),
+    events: countOr(raw.events, events),
+    affected_assets: countOr(raw.affected_assets, affected.size),
+    max_depth: clampInt(raw.max_depth, 0, 99, maxDepth),
+  };
+})();
+const scenarios = ((WP && Array.isArray(WP.scenarios)) ? WP.scenarios : []).map(normScenario).filter(Boolean)
+  .sort((a, b) => a.id.localeCompare(b.id) || a.name.localeCompare(b.name));
+const scenarioSummary = (() => {
+  const raw = (WP && isObj(WP.scenario_summary)) ? WP.scenario_summary : {};
+  let best = [];
+  if (Array.isArray(raw.best)){
+    for (const row of raw.best){
+      if (!isObj(row)) continue;
+      const scenarioId = strOr(row.scenario_id, ""), interventionId = strOr(row.intervention_id, "");
+      if (scenarioId && interventionId) best.push({ scenario_id: scenarioId, intervention_id: interventionId });
+    }
+  }
+  if (!best.length){
+    for (const sc of scenarios) if (sc.id && sc.best_intervention){
+      best.push({ scenario_id: sc.id, intervention_id: sc.best_intervention });
+    }
+  }
+  const improved = scenarios.filter((sc) => sc.interventions.some((iv) =>
+    iv.reduction.affected > 0 || iv.reduction.critical > 0)).length;
+  return {
+    count: countOr(raw.count, scenarios.length),
+    with_improvement: countOr(raw.with_improvement, improved),
+    best,
+  };
+})();
+const bestPairs = new Set(scenarioSummary.best.map((r) => r.scenario_id + "|" + r.intervention_id));
+const memoryRaw = (WP && isObj(WP.memory)) ? WP.memory : {};
+const memorySummaryRaw = (WP && isObj(WP.memory_summary)) ? WP.memory_summary : {};
+const memoryComparisons = (() => {
+  const src = Array.isArray(memoryRaw.comparisons) ? memoryRaw.comparisons :
+    (Array.isArray(memorySummaryRaw.comparisons) ? memorySummaryRaw.comparisons : []);
+  return src.map(normMemoryComparison).filter(Boolean);
+})();
+const memoryCorrections = (() => {
+  const src = Array.isArray(memoryRaw.corrections) ? memoryRaw.corrections :
+    (Array.isArray(memorySummaryRaw.corrections) ? memorySummaryRaw.corrections : []);
+  return src.map(normMemoryCorrection).filter(Boolean);
+})();
+const memorySummary = (() => {
+  const raw = isObj(memoryRaw.summary) ? memoryRaw.summary :
+    (isObj(memorySummaryRaw.summary) ? memorySummaryRaw.summary :
+      (isObj(memorySummaryRaw) && ("validation_status" in memorySummaryRaw || "predictions" in memorySummaryRaw ||
+        "outcomes" in memorySummaryRaw || "compared" in memorySummaryRaw) ? memorySummaryRaw : {}));
+  const mismatchedFallback = memoryComparisons.filter((c) => c.status === "mismatch").length;
+  const matchedFallback = memoryComparisons.filter((c) => c.status === "match").length;
+  return {
+    predictions: intOr(raw.predictions, 0),
+    outcomes: intOr(raw.outcomes, 0),
+    compared: intOr(raw.compared, memoryComparisons.length),
+    matched: intOr(raw.matched, matchedFallback),
+    mismatched: intOr(raw.mismatched, mismatchedFallback),
+    corrections: intOr(raw.corrections, memoryCorrections.length),
+    unmatched_outcomes: intOr(raw.unmatched_outcomes, 0),
+    min_validation_sample: intOr(raw.min_validation_sample, 0),
+    validation_status: strOr(raw.validation_status, "").trim() || "UNVALIDATED",
+    accuracy_claim: raw.accuracy_claim === true,
+    caveat: strOr(raw.caveat, ""),
+  };
+})();
+const federation = (() => {
+  const raw = (WP && isObj(WP.federation)) ? WP.federation : null;
+  if (!raw) return { present: false, count: 0, peers: [], items: [] };
+  const items = Array.isArray(raw.items) ? raw.items.map(normFederationItem).filter(Boolean) : [];
+  let peers = strList(raw.peers);
+  if (!peers.length){
+    const seen = new Set();
+    for (const it of items) if (it.peer && !seen.has(it.peer)){ seen.add(it.peer); peers.push(it.peer); }
+  }
+  return { present: true, count: countOr(raw.count, items.length), peers, items };
+})();
+const backtestRaw = (WP && isObj(WP.backtest)) ? WP.backtest : {};
+const backtestSummaryRaw = (WP && isObj(WP.backtest_summary)) ? WP.backtest_summary :
+  (isObj(backtestRaw.summary) ? backtestRaw.summary : {});
+const backtestId = strOr(backtestRaw.id, "");
+const backtestSummary = normBacktestSummary(backtestSummaryRaw);
+const backtestComparisons = (Array.isArray(backtestRaw.comparisons) ? backtestRaw.comparisons : [])
+  .map(normBacktestComparison).filter(Boolean);
+const backtestCorrections = (Array.isArray(backtestRaw.corrections) ? backtestRaw.corrections : [])
+  .map(normBacktestCorrection).filter(Boolean);
+const calibrationRaw = (WP && isObj(WP.calibration)) ? WP.calibration :
+  (isObj(backtestRaw.calibration) ? backtestRaw.calibration : {});
+const calibration = normCalibration(calibrationRaw);
+const federationStatus = normFederationStatus(WP ? WP.federation_status : null);
+
+
+/* ---------------- state ---------------- */
+const state = { view: "ops", q: "", cat: "all", dom: "all", rel: false, sort: { k: "ts", dir: -1 },
+  feedOpen: null, hub: 0, locIdx: 0, sel: null, buildLeft: 900, wallTimer: null, wallScene: 0, wallLeft: 15,
+  assetSel: null };
+
+const THEMES = ["deck", "phosphor", "arctic", "nightfire", "nv"];
+function applyTheme(t){
+  if (t === "deck") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("wp-theme", t); } catch (e) {}
+  const b = $q("#themebtn"); if (b) b.textContent = t.toUpperCase();
+}
+function cycleTheme(){
+  const cur = THEMES.indexOf(document.documentElement.dataset.theme || "deck");
+  applyTheme(THEMES[(cur + 1) % THEMES.length]);
+  render();
+}
+
+/* ---------------- derived intel ---------------- */
+const isHot = (it) => it.hot >= 70;
+function vulnActive24(){ return items.filter((i) => i.cat === "vuln" && isHot(i) && agoMin(i.ts) < 1440).length; }
+function isStaleFeed(f){
+  if (!f) return false;
+  if (f.ageMin === null || f.ageMin === undefined || !isFinite(f.ageMin)) return true;
+  return f.ageMin > (Number(f.interval) || 0) * 2;
+}
+function staleFeeds(){ return feeds.filter(isStaleFeed); }
+function downServices(){ return services.filter((s) => s.state === "DOWN"); }
+function serviceStats(){
+  const ss = (WP && WP.service_summary && typeof WP.service_summary === "object") ? WP.service_summary : null;
+  if (ss){
+    const num = (v) => typeof v === "number" && isFinite(v) ? v : 0;
+    return { up: num(ss.up), down: num(ss.down), unknown: num(ss.unknown), total: num(ss.total) };
+  }
+  const up = services.filter((s) => s.state === "UP").length;
+  const down = services.filter((s) => s.state === "DOWN").length;
+  return { up, down, unknown: services.length - up - down, total: services.length };
+}
+function threatcon(){
+  const stats = serviceStats();
+  const sc = Math.min(10, vulnActive24() * 1.5 + stats.down * 1.5 +
+    staleFeeds().length * 0.7 + Math.min(items.filter((i) => isHot(i) && agoMin(i.ts) < 1440).length, 4) * 0.6);
+  const score = Math.round(sc * 10) / 10;
+  const lvl = score <= 1 ? 0 : score <= 2.5 ? 1 : score <= 5 ? 2 : score <= 7.5 ? 3 : 4;
+  const names = ["NOMINAL", "GUARDED", "ELEVATED", "HIGH", "CRITICAL"];
+  return { score, lvl, name: names[lvl], color: TCON_COLORS[lvl] };
+}
+function loc(){ return state.locIdx < locations.length ? locations[state.locIdx] : null; }
+function nearKm(){
+  const L = loc(); if (!L) return null;
+  let best = Infinity, item = null;
+  for (const i of items){ if (!i.ll) continue; const d = havKm([L.lat, L.lon], i.ll); if (d < best){ best = d; item = i; } }
+  return item ? { km: best, item } : null;
+}
+function pir(){
+  const v = vulnActive24(), st = staleFeeds(), dn = downServices(), stats = serviceStats(), near = nearKm();
+  const surge = actors.slice().sort((a, b) => (b.delta || 0) - (a.delta || 0))[0];
+  const qs = [
+    { q: "Actively exploited critical vuln in last 24h?", a: v > 0 ? "YES" : "NO", cls: v > 0 ? "yes" : "no",
+      ev: v + " vuln items hot under 24h", go: () => { state.cat = "vuln"; state.view = "timeline"; route(); } },
+    { q: "Any collector stale beyond 2x interval?", a: st.length ? "YES" : "NO", cls: st.length ? "warn" : "no",
+      ev: st.length ? st.map((f) => f.name).join(", ") : "all collectors fresh", go: () => { state.view = "feeds"; route(); } },
+    { q: "Service unavailable right now?", a: stats.down ? "YES" : "NO", cls: stats.down ? "yes" : "no",
+      ev: stats.down ? (dn.length ? dn.map((s) => s.name).join(", ") : stats.down + " DOWN") : stats.up + "/" + stats.total + " UP",
+      go: () => { state.view = "status"; route(); } },
+  ];
+  if (near) qs.push({ q: "Geolocated incident within 250 km of " + loc().name + "?",
+    a: near.km <= 250 ? "YES" : "NO", cls: near.km <= 250 ? "yes" : "no",
+    ev: "nearest: " + fmtKm(near.km) + " - " + near.item.title.slice(0, 44), go: () => { state.view = "map"; route(); } });
+  if (surge && surge.delta > 25) qs.push({ q: "Actor activity surge on watchlist?", a: "YES", cls: "warn",
+    ev: "@" + surge.name + " " + (surge.delta > 0 ? "+" : "") + surge.delta + "% in 24h", go: () => { state.view = "actors"; route(); } });
+  // cross-domain correlation: 2+ domains reporting in one cell; UNKNOWN when geo coverage is thin
+  const geo24 = items.filter((i) => i.ll && agoMin(i.ts) < 1440);
+  if (geo24.length < 6) qs.push({ q: "Multiple domains reporting the same region?", a: "UNKNOWN", cls: "unk",
+    ev: "only " + geo24.length + " geolocated items in 24h - coverage too thin to answer", go: () => { state.view = "map"; route(); } });
+  else {
+    const cell = (i) => Math.round(i.ll[0] / 2) + "," + Math.round(i.ll[1] / 2);
+    const byc = {}; for (const i of geo24) (byc[cell(i)] = byc[cell(i)] || new Set()).add(i.dom);
+    const hit = Object.entries(byc).find(([, s]) => s.size >= 2);
+    qs.push({ q: "Multiple domains reporting the same region?", a: hit ? "YES" : "NO", cls: hit ? "warn" : "no",
+      ev: hit ? "cell " + hit[0] + ": " + [...hit[1]].join("+") : "no cell has 2+ domains in 24h", go: () => { state.view = "map"; route(); } });
+  }
+  const assetQ = "Any monitored asset correlated with active intelligence?";
+  if (assetSummary.total === 0){
+    qs.push({ q: assetQ, a: "UNKNOWN", cls: "unk", ev: "no asset inventory loaded",
+      go: () => { location.hash = "#/assets"; route(); } });
+  } else if (correlations.length > 0){
+    const top = correlations.slice().sort((a, b) => b.confidence - a.confidence || b.hot - a.hot ||
+      b.ts - a.ts || a.asset_id.localeCompare(b.asset_id) || a.rule.localeCompare(b.rule))[0];
+    qs.push({ q: assetQ, a: "YES", cls: "warn",
+      ev: correlations.length + " correlation" + (correlations.length === 1 ? "" : "s") + " - " +
+        assetName(top.asset_id) + " / " + (top.rule || "rule"),
+      go: () => { state.assetSel = top.asset_id || null; location.hash = "#/assets"; route(); } });
+  } else {
+    qs.push({ q: assetQ, a: "NO", cls: "no", ev: assetSummary.total + " assets monitored, no correlations",
+      go: () => { location.hash = "#/assets"; route(); } });
+  }
+  return qs;
+}
+
+/* ---------------- small visual components ---------------- */
+function hbars(hot){ // activity meter: 6 bars
+  const b = el("div", { class: "hbar", title: "heat " + hot });
+  for (let i = 0; i < 6; i++){
+    const on = hot >= (i + 1) * 100 / 6;
+    b.append(el("i", { class: on && hot >= 70 ? "hi" : "", style: "height:" + (4 + i * 2) + "px;opacity:" + (on ? 1 : 0.18) }));
+  }
+  return b;
+}
+function traceSVG(code, w, h){ // signal trace: one cell per scheduled pull. 1 ok, 2 slow, 3 fail
+  const str = Array.isArray(code) ? code.join("") : (typeof code === "string" ? code : "");
+  const cells = Math.max(1, str.length), cw = w / cells;
+  const s = svEl("svg", { class: "trace", viewBox: "0 0 " + w + " " + h, width: w, height: h, role: "img",
+    "aria-label": "collection trace" });
+  const s2 = getComputedStyle(document.documentElement);
+  const cols = { "1": s2.getPropertyValue("--green").trim(), "2": s2.getPropertyValue("--amber").trim(), "3": s2.getPropertyValue("--red").trim() };
+  for (let i = 0; i < str.length; i++){
+    const dig = str[i];
+    const c = dig === "2" ? "2" : dig === "3" ? "3" : "1";
+    const dim = c === "1" ? 0.5 : 0.95;
+    s.append(svEl("rect", { x: (i * cw).toFixed(2), y: c === "1" ? h * 0.35 : 0, width: Math.max(1, cw - 1).toFixed(2),
+      height: c === "1" ? h * 0.65 : h, fill: cols[c], opacity: dim }));
+  }
+  return s;
+}
+function sparkSVG(vals, w, h, col){
+  const vv = Array.isArray(vals) && vals.length ? vals.filter((v) => typeof v === "number" && isFinite(v)) : [0];
+  const data = vv.length ? vv : [0];
+  const max = Math.max(...data, 1);
+  const pts = data.map((v, i) => (i / Math.max(1, data.length - 1)) * w + "," + (h - 2 - (v / max) * (h - 4))).join(" ");
+  return svEl("svg", { class: "spark", viewBox: "0 0 " + w + " " + h, width: w, height: h },
+    svEl("polyline", { points: pts, fill: "none", stroke: col, "stroke-width": 1.4 }));
+}
+function latBars(lat){ // latency history: 10 samples
+  const arr = Array.isArray(lat) ? lat : [];
+  const max = Math.max(...arr.filter(Boolean), 1);
+  const b = el("div", { class: "hbar", style: "height:16px" });
+  for (const v of arr){
+    b.append(el("i", { style: "height:" + (v ? Math.max(2, Math.min(16, (v / max) * 16)) : 2) + "px;" +
+      (v ? "background:var(--cyan-dim)" : "background:var(--red);opacity:.8") }));
+  }
+  return b;
+}
+function gaugeSVG(t){
+  const w = 190, h = 104, r = 78, cx = w / 2, cy = h - 6;
+  const s = svEl("svg", { id: "gauge", viewBox: "0 0 " + w + " " + h, width: w, height: h, role: "img",
+    "aria-label": "threatcon score " + t.score });
+  const arc = (r2, a0, a1, stroke, wd) => {
+    const p0x = cx + r2 * Math.cos(Math.PI * a0), p0y = cy + r2 * Math.sin(Math.PI * a0);
+    const p1x = cx + r2 * Math.cos(Math.PI * a1), p1y = cy + r2 * Math.sin(Math.PI * a1);
+    return svEl("path", { d: "M" + p0x.toFixed(1) + " " + p0y.toFixed(1) + " A" + r2 + " " + r2 + " 0 " +
+      (a1 - a0 > 0.5 ? 1 : 0) + " 1 " + p1x.toFixed(1) + " " + p1y.toFixed(1), fill: "none", stroke, "stroke-width": wd });
+  };
+  s.append(arc(r, -1, 0, "var(--line)", 7));
+  for (let i = 0; i < 5; i++) s.append(arc(r, -1 + i * 0.2 + 0.02, -1 + (i + 1) * 0.2 - 0.02, TCON_COLORS[i], 3));
+  s.append(arc(r, -1, -1 + (t.score / 10) * 1, t.color, 7));
+  const na = -1 + (t.score / 10) * 1;
+  s.append(svEl("circle", { cx: cx + r * Math.cos(na), cy: cy + r * Math.sin(na), r: 4, fill: t.color }));
+  return s;
+}
+
+/* ---------------- world map ---------------- */
+const WP_MAP = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000000000000001110000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000010111111111011111111111111111111000000000000000000000000000000000000000001100000000000000000000000000000000\n00000000000000000000000000100110101111111011111111111111111111000000000000011000000000000000000000000000000001100000000000000000000000000000\n00000000000000000000000001111011001000000000000111111111111111000000000000000000000000000000011000000000001111111100000000011100000000000000\n00000000000000000000001110000001010101010000000011111111111110000000000000000000000000000001000000000111111111111111001100000100000000000000\n00000000111000000000000011111100010111111110000001111111111101000000000000000001110000000001000011011111111111111111111111111111111100000000\n10000011111111111111111110001000111101001111000001111111110000000000000000001111111110010011111111111111111111111111111111111111111111111111\n01110111111111111111111111111111111100000111000001111110000001110000000000011110111100111111111111111111111111111111111111111111111111111111\n00000011111111111111111111111111111000000011100000111100000000000000000001111011111111111111111111111111111111111111111111111111111111111111\n00000011111101111111111111111111100000001110000000001000000000000000000011111001011111111111111111111111111111111111111111111111110001100000\n00000000011000000011111111111111110000001111110000000000000000000000100000110001111111111111111111111111111111111111111111111000000110000000\n00000000000000000001111111111111111110001111111000000000000000000000100001100011111111111111111111111111111111111111111111100000001110000000\n00000000000000000000111111111111111111011111111100000000000000000011111011111111111111111111111111111111111111111111111111111100000100000000\n00000000000000000000111111111111111111111111000000000000000000000000000111111111111111111111111111111111111111111111111111111100000000000000\n00000000000000000000001111111111111111111111100011000000000000000000011111111111111111111111111111111111111111111111111111110100000000000000\n00000000000000000000001111111111111111111111010000000000000000000000011111101111100111111111111111111111111111111111111111100000000000000000\n00000000000000000000001111111111111111111100000000000000000000000001111001110111100000111111111111111111111111111111111110001100000000000000\n00000000000000000000001111111111111111111000000000000000000000000011110001000010111111111111111111111111111111111111111100001000000000000000\n00000000000000000000001111111111111111110000000000000000000000000001100000010010011111111111111111111111111111111111010100001000000000000000\n00000000000000000000000111111111111111110000000000000000000000000001111111000000000011111111111111111111111111111111000101110000000000000000\n00000000000000000000000001111111111111100000000000000000000000000011111111110010000011111111111111111111111111111111100000000000000000000000\n00000000000000000000000001111111101000000000000000000000000000000011111111111111111111111011111111111111111111111111100000000000000000000000\n00000000000000000000000000011111000000100000000000000000000000000111111111111111111011111001111111111111111111111111100000000000000000000000\n00000000000000000000000000001111000000000000000000000000000000001111111111111111111101111101000011111111111111111111000000000000000000000000\n00000000000000000000000000000111000000010000000000000000000000011111111111111111111101111111100001111111101111111100000000000000000000000000\n00000000010000000000000000000111100100000010000000000000000000001111111111111111111100111111000000111110001111101000000000000000000000000000\n00000000000000000000000000000001111100000000000000000000000000001111111111111111111110011110000000011100000111110000010000000000000000000000\n00000000000000000000000000000000001111000000000000000000000000011111111111111111111111011000000000011000000011110000010000000000000000000000\n00000000000000000000000000000000000010000000000000000000000000001111111111111111111111100100000000011000000010110000010000000000000000000000\n00000000000000000000000000000000000001011111110000000000000000000111111111111111111111111100000000001100000010000000000000000000000000000000\n00000000000000000000000000000000000000001111111100000000000000000011111111111111111111111000000000000100000001000001001000000000000000000000\n00000000000000000000000000000000000000001111111111000000000000000000000000111111111111110000000000000000000001000011000000000000000000000000\n00000000000000000000000000000000000000011111111111100000000000000000000000111111111111100000000000000000000011101111001000000000000000000000\n00000000000000000000000000000000000000011111111111110000000000000000000001111111111111000000000000000000000001100110110001000000000000000000\n00000000000000000000000000000000000000011111111111111110000000000000000000111111111110000000000000000000000000100000110000111100000000000000\n00000000000000000000000000000000000000011111111111111111000000000000000000011111111110000000000000000000000000010000000000001110001000000000\n00000000000000000000000000000000000000011111111111111111000000000000000000011111111110000000000000000000000000000001001000000101000000000000\n00000000000000000000000000000000000000001111111111111110000000000000000000011111111111000000000000000000000000000000000000000100000000000000\n00000000000000000000000000000000000000001111111111111110000000000000000000011111111111000000000000000000000000000000000111100100000000000000\n00000000000000000000000000000000000000000011111111111110000000000000000000011111111110011000000000000000000000000000001111110110000000000001\n00000000000000000000000000000000000000000001111111111110000000000000000000011111111100011000000000000000000000000000011111111110000000000000\n00000000000000000000000000000000000000000001111111111100000000000000000000011111111100011000000000000000000000000001111111111111000000100000\n00000000000000000000000000000000000000000001111111110000000000000000000000001111111100010000000000000000000000000011111111111111100000000000\n00000000000000000000000000000000000000000011111111100000000000000000000000001111111000000000000000000000000000000011111111111111110000000000\n00000000000000000000000000000000000000000011111111100000000000000000000000000111110000000000000000000000000000000001111111111111110000000000\n00000000000000000000000000000000000000000011111111000000000000000000000000000111100000000000000000000000000000000001111100111111100000000000\n00000000000000000000000000000000000000000011111010000000000000000000000000000000000000000000000000000000000000000001000000011111100000000000\n00000000000000000000000000000000000000000111111100000000000000000000000000000000000000000000000000000000000000000000000000001111000000000000\n00000000000000000000000000000000000000000111110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010\n00000000000000000000000000000000000000000011100000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000100\n00000000000000000000000000000000000000000111100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011000\n00000000000000000000000000000000000000000111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\n00000000000000000000000000000000000000000000100000000000000000000000000000000000000000011111111110000111111111111111111111111110000000000000\n00000000000000000000000000000000000000000010110000000000000000000000000011111111111111111111111110111111111111111111111111111111111110000000\n00000000000000000000000000000011000110000011110000000000000000001111111111111111111111111111111111111111111111111111111111111111111111110000\n00000000000001111111111111111111111111111111000000000000000000111111111111111111111111111111111111111111111111111111111111111111111111000000\n00000010011111111111111111111111111111110000000000011000111111111111111111111111111111111111111111111111111111111111111111111111111111100000\n00000000000011111111111111111111111111111110000000000000111111111111111111111111111111111111111111111111111111111111111111111111111100000000\n00000000001111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111110000\n11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\n11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"; // injected at build: rows of 0/1, -180..180 top-down
+function worldSVG(opts){
+  const rows = WP_MAP.split("\n").filter((r) => r.length > 0);
+  const H = rows.length, W = rows[0].length;
+  const s = svEl("svg", { class: "world", viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "xMidYMid meet" });
+  for (let gy = 0; gy < H; gy++) for (let gx = 0; gx < W; gx++)
+    if (rows[gy][gx] === "1") s.append(svEl("rect", { x: gx, y: gy, width: 1, height: 1, class: "land" }));
+  for (let gx = 0; gx <= W; gx += 28) s.append(svEl("line", { x1: gx, y1: 0, x2: gx, y2: H, class: "grat" }));
+  for (let gy = 0; gy <= H; gy += 14) s.append(svEl("line", { x1: 0, y1: gy, x2: W, y2: gy, class: "grat" }));
+  const px = (ll) => [(ll[1] + 180) / 360 * W, (90 - ll[0]) / 180 * H];
+  const L = loc();
+  if (L){
+    const [x, y] = px([L.lat, L.lon]);
+    for (const r of [5, 10, 16]) s.append(svEl("circle", { cx: x, cy: y, r, class: "ring" }));
+    s.append(svEl("path", { d: "M" + (x - 2.4) + " " + y + "h4.8M" + x + " " + (y - 2.4) + "v4.8", class: "home" }));
+    const t = svEl("text", { x: x + 2.8, y: y - 2.2, class: "homelbl" }); t.textContent = L.name; s.append(t);
+  }
+  const CC = catColors();
+  for (const it of opts.markers){
+    if (!it.ll) continue;
+    const [x, y] = px(it.ll);
+    if (isHot(it)) s.append(svEl("circle", { cx: x, cy: y, r: 2.6, class: "hotring", stroke: CC[it.cat] }));
+    const c = svEl("circle", { cx: x, cy: y, r: isHot(it) ? 1.3 : 0.9, fill: CC[it.cat], class: "m" });
+    const ttl = svEl("title"); ttl.textContent = it.src + " - " + it.title; c.append(ttl);
+    c.addEventListener("click", () => { state.sel = it; render(); });
+    s.append(c);
+  }
+  return s;
+}
+function mapLegend(){
+  const CC = catColors();
+  return el("div", { class: "maplegend" },
+    ...Object.entries({ news: "NEWS", vuln: "VULN", scene: "SCENE", raw: "RAW" }).map(([k, v]) =>
+      el("span", {}, el("i", { style: "background:" + CC[k] }), v)),
+    el("span", { style: "margin-left:auto", text: items.filter((i) => i.ll).length + " GEO ITEMS / " +
+      (loc() ? "RINGS @ " + loc().name : "NO LOCATION") }));
+}
+
+/* ---------------- views ---------------- */
+const itemsSorted = () => items.slice().sort((a, b) => b.ts - a.ts);
+const passQ = (it) => {
+  if (!state.q) return true;
+  const q = state.q.toLowerCase();
+  return it.title.toLowerCase().includes(q) || it.src.toLowerCase().includes(q) ||
+    it.tags.join(" ").toLowerCase().includes(q) || (it.actor || "").toLowerCase().includes(q);
+};
+const fmtWhen = (ts) => state.rel ? fmtAge(agoMin(ts)) + " ago"
+  : (function(d){ return pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + " UTC"; })(new Date(ts));
+
+function tconChip(big){
+  const t = threatcon();
+  return el("div", { id: "tcon", title: "composite 0-10 from hot vulns, dead services, stale feeds",
+    onclick(){ state.view = "status"; route(); } },
+    el("span", { class: "lvl", style: "color:" + t.color, text: t.name }),
+    el("span", { class: "sc", text: t.score.toFixed(1) + "/10" }));
+}
+function qcardRows(){
+  return pir().map((p) => el("div", { class: "qcard", onclick: p.go },
+    el("div", { class: "q", text: p.q }), el("div", { class: "a " + p.cls, text: p.a }),
+    el("div", { class: "ev", text: p.ev })));
+}
+function srow(it){
+  return el("div", { class: "srow", onclick(){ state.sel = it; state.view = "map"; route(); } },
+    el("span", { class: "tm", text: fmtWhen(it.ts) }),
+    el("div", {}, el("div", { class: "ttl", text: it.title }),
+      el("div", { style: "margin-top:3px" }, el("span", { class: "tag cat-" + it.cat, text: it.cat }),
+        el("span", { class: "tag", style: "margin-left:4px", text: it.src }),
+        matchBadge(it, true))));
+}
+
+function viewOps(v){
+  const t = threatcon();
+  const streamItems = itemsSorted().filter((i) => state.dom === "all" || i.dom === state.dom).slice(0, 14);
+  const stream = el("div", { id: "stream" },
+    ...(streamItems.length ? streamItems.map(srow) : [el("div", { class: "empty", text: "NO ITEMS IN STREAM" })]));
+  const mapPanel = el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "SITUATION MAP", el("span", { class: "r", text: "ITEMS WITH COORDS" })),
+    el("div", { class: "mapbox" }, worldSVG({ markers: itemsSorted().filter((i) => (state.cat === "all" || i.cat === state.cat) && passQ(i)) })),
+    mapLegend());
+  const sel = state.sel ? el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "SELECTED CONTACT", el("button", { class: "r", style: "cursor:pointer;color:var(--dim)",
+      onclick(){ state.sel = null; render(); } }, "CLEAR")),
+    el("div", { class: "pad" },
+      el("div", { style: "font-family:var(--sans);font-size:14px;line-height:1.4", text: state.sel.title }),
+      el("div", { style: "margin-top:6px;display:flex;gap:6px;flex-wrap:wrap" },
+        el("span", { class: "tag cat-" + state.sel.cat, text: state.sel.cat }),
+        el("span", { class: "tag", text: state.sel.src }),
+        state.sel.actor ? el("span", { class: "tag actor", text: "@" + state.sel.actor }) : null,
+        state.sel.ll ? el("span", { class: "tag", text: state.sel.ll[0].toFixed(2) + ", " + state.sel.ll[1].toFixed(2) }) : null),
+      el("div", { style: "margin-top:6px;color:var(--dim);font-size:10.5px", text: state.sel.body }))) : null;
+  const gaugePanel = el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "THREATCON", el("span", { class: "r", text: "COMPOSITE 0-10" })),
+    gaugeSVG(t),
+    el("div", { style: "text-align:center;font-family:var(--sans);font-size:22px;letter-spacing:.14em;color:" + t.color, text: t.name }),
+    el("div", { style: "text-align:center;font-size:9px;color:var(--dim);padding:2px 0 10px",
+      text: "SCORE " + t.score.toFixed(1) + " / BUILD #" + BUILD + " / NODE " + NODE }));
+  v.append(el("div", { class: "ops" },
+    el("div", { class: "col" }, el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "LIVE STREAM", el("span", { class: "led" }), el("span", { class: "r", text: "AUTO" })),
+      stream)),
+    el("div", { class: "col" }, mapPanel, sel),
+    el("div", { class: "col" }, gaugePanel,
+      el("div", { class: "panel" }, el("div", { class: "plabel" }, "PRIORITY QUESTIONS"), ...qcardRows()))));
+}
+
+function viewMap(v){
+  const passD = (i) => state.dom === "all" || i.dom === state.dom;
+  const shown = itemsSorted().filter((i) => (state.cat === "all" || i.cat === state.cat) && passD(i) && passQ(i));
+  const chips = el("div", { class: "chips" }, ...[["all", "ALL"], ["news", "NEWS"], ["vuln", "VULN"], ["scene", "SCENE"], ["raw", "RAW"]].map(([k, l]) =>
+    el("button", { class: state.cat === k ? "on" : "", onclick(){ state.cat = k; render(); } }, l)),
+    el("span", { style: "width:1px;height:16px;background:var(--line);margin:0 4px" }),
+    ...[["all", "ALL DOMAINS"], ["cyber", "CYBER"], ["geo", "GEO"], ["net", "NETWORK"], ["sensor", "SENSOR"]].map(([k, l]) =>
+      el("button", { class: state.dom === k ? "on" : "", onclick(){ state.dom = k; render(); } }, l)));
+  const geo = shown.filter((i) => i.ll);
+  v.append(el("div", { class: "bar" }, chips,
+    el("span", { class: "hint", text: geo.length + " GEO ITEMS IN FILTER (of " + items.filter((i) => i.ll).length + ")" }),
+    el("span", { class: "hint", style: "margin-left:auto", text: "LOC: " + (loc() ? loc().name : "ALL") + " (click LOC in top bar)" })),
+    el("div", { class: "panel" }, el("div", { class: "plabel" }, "SITUATION MAP"),
+      el("div", { class: "mapbox" }, worldSVG({ markers: geo })), mapLegend()));
+  const right = state.sel ? el("div", { class: "grid2" },
+    el("div", { class: "panel" }, el("div", { class: "plabel" }, "SELECTED CONTACT"),
+      el("div", { class: "pad", style: "font-family:var(--sans);font-size:14px", text: state.sel.title }),
+      el("div", { class: "pad", style: "color:var(--dim);font-size:10.5px;padding-top:0", text: state.sel.body })),
+    el("div", { class: "panel" }, el("div", { class: "plabel" }, "CLASS BREAKDOWN"),
+      el("div", { class: "pad" }, ...["news", "vuln", "scene", "raw"].map((c) =>
+        el("div", { class: "frow" }, el("span", { class: "nm", text: c.toUpperCase() }),
+          el("span", { class: "age", text: String(geo.filter((i) => i.cat === c).length) })))))) :
+    el("div", { class: "hint", text: "Click a marker to inspect a contact." });
+  v.append(right);
+}
+
+function viewTimeline(v){
+  const chips = el("div", { class: "chips" }, ...[["all", "ALL"], ["news", "NEWS"], ["vuln", "VULN"], ["scene", "SCENE"], ["raw", "RAW"]].map(([k, l]) =>
+    el("button", { class: state.cat === k ? "on" : "", onclick(){ state.cat = k; render(); } }, l)));
+  v.append(chips);
+  const shown = itemsSorted().filter((i) => (state.cat === "all" || i.cat === state.cat) && passQ(i));
+  if (!shown.length){ v.append(el("div", { class: "panel empty" }, "NO ITEMS MATCH")); return; }
+  let lastDay = "";
+  for (const it of shown){
+    const day = new Date(it.ts).toISOString().slice(0, 10);
+    if (day !== lastDay){ lastDay = day; v.append(el("div", { class: "tlday" }, day)); }
+    v.append(itemCard(it));
+  }
+}
+function itemCard(it){
+  const card = el("div", { class: "item cat-" + it.cat, onclick(e){
+    if (e.target.classList.contains("tag")) return;
+    card.classList.toggle("open");
+  } },
+    el("div", { class: "meta" }, el("span", { text: fmtWhen(it.ts) }),
+      el("span", { class: "src", text: it.src }), it.priv ? el("span", { class: "tag priv", text: "PRIVATE" }) : null),
+    el("div", {}, el("div", { class: "ttl", text: it.title }),
+      el("div", { class: "body", text: it.body }),
+      el("div", { class: "foot" },
+        el("span", { class: "tag cat-" + it.cat, text: it.cat }),
+        matchBadge(it),
+        ...it.tags.map((t) => el("span", { class: "tag", text: t })),
+        it.actor ? el("span", { class: "tag actor", text: "@" + it.actor, style: "cursor:pointer", title: "filter by actor",
+          onclick(e){ e.stopPropagation(); gotoActor(it.actor); } }) : null,
+        it.ll ? el("span", { class: "tag", text: "GEO", title: it.ll.join(", ") }) : null)),
+    el("div", { class: "hot" }, hbars(it.hot)));
+  return card;
+}
+function gotoActor(name){ state.q = name; location.hash = "#/timeline"; route(); const q = $q("#q"); if (q) q.value = name; }
+
+function viewTrends(v){
+  const days = Array.from({ length: 14 }, (_, i) => 13 - i);
+  const cols = ["news", "vuln", "scene", "raw"];
+  const cnt = (d, c) => (hist[c] && typeof hist[c][d] === "number") ? hist[c][d] : 0;
+  const maxStack = Math.max(...days.map((d) => cols.reduce((s, c) => s + cnt(d, c), 0)), 1);
+  const W = 720, H = 150, bw = W / 14 - 8;
+  const CC = catColors();
+  const chart = svEl("svg", { class: "chart", viewBox: "0 0 " + W + " " + (H + 22),
+    role: "img", "aria-label": "items per day by category, 14 days" });
+  for (let g = 1; g <= 3; g++){
+    const yy = H - (g / 4) * H;
+    chart.append(svEl("line", { x1: 0, x2: W, y1: yy, y2: yy, stroke: "var(--line2)", "stroke-dasharray": "2 4" }));
+    const yt = svEl("text", { x: 2, y: yy - 3, class: "axlabel" }); yt.textContent = Math.round(maxStack * g / 4); chart.append(yt);
+  }
+  days.forEach((d, i) => {
+    const grp = svEl("g", { class: "bar" });
+    const t = svEl("title"); t.textContent = (d === 0 ? "today" : "-" + d + "d") + ": " + cols.reduce((s, c) => s + cnt(d, c), 0) + " items"; grp.append(t);
+    let y = H;
+    cols.forEach((c) => {
+      const n = cnt(d, c); if (!n) return;
+      const hgt = (n / maxStack) * H;
+      grp.append(svEl("rect", { x: i * (W / 14) + 4, y: y - hgt, width: bw, height: Math.max(2, hgt), fill: CC[c] }));
+      y -= hgt;
+    });
+    chart.append(grp);
+    const lbl = svEl("text", { x: i * (W / 14) + 4 + bw / 2, y: H + 15, "text-anchor": "middle", "font-size": 8, fill: "var(--dim)" });
+    lbl.textContent = d === 0 ? "T" : "-" + d; chart.append(lbl);
+  });
+  const hot24 = items.filter((i) => isHot(i) && agoMin(i.ts) < 1440).length;
+  v.append(el("div", { class: "grid2" },
+    el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "VOLUME BY CATEGORY", el("span", { class: "r", text: "14 DAYS" })),
+      el("div", { class: "pad" }, chart,
+        el("div", { class: "legend", style: "display:flex;gap:12px;margin-top:8px;font-size:9px;color:var(--dim)" },
+          ...cols.map((c) => el("span", {}, el("i", { style: "display:inline-block;width:8px;height:8px;background:" + CC[c] + ";margin-right:4px" }), c))))),
+    el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "SIGNAL NOTES", el("span", { class: "r", text: "DERIVED" })),
+      el("div", { pad: "", style: "padding:10px" },
+        el("div", { class: "frow" }, el("span", { class: "nm", text: "HOT ITEMS LAST 24H" }), el("span", { class: "age", text: String(hot24) })),
+        el("div", { class: "frow" }, el("span", { class: "nm", text: "VULN SHARE LAST 3D" }),
+          el("span", { class: "age", text: Math.round(100 * days.slice(-3).reduce((s, d) => s + cnt(d, "vuln"), 0) /
+            Math.max(1, days.slice(-3).reduce((s, d) => s + cols.reduce((x, c) => x + cnt(d, c), 0), 0))) + "%" })),
+        el("div", { class: "frow" }, el("span", { class: "nm", text: "PEAK DAY" }),
+          el("span", { class: "age", text: "-" + days[days.map((d) => cols.reduce((s, c) => s + cnt(d, c), 0)).indexOf(Math.max(...days.map((d) => cols.reduce((s, c) => s + cnt(d, c), 0))))] + "d" })),
+        el("div", { class: "hint", style: "margin-top:8px", text: "Derived from build history only; no server calls." })))));
+}
+
+function viewActors(v){
+  if (!actors.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "WATCHLIST"),
+      el("div", { class: "empty", text: "NO ACTORS CONFIGURED" })));
+    return;
+  }
+  const tb = el("tbody");
+  for (const a of actors){
+    const delta = typeof a.delta === "number" && isFinite(a.delta) ? a.delta : 0;
+    tb.append(el("tr", { style: "cursor:pointer", onclick(){ gotoActor(a.name || ""); } },
+      el("td", { style: "color:var(--mag);font-family:var(--sans);font-size:13px" }, a.name || ""),
+      el("td", { style: "color:var(--dim)" }, a.desc || ""),
+      el("td", {}, a.items24 || 0),
+      el("td", { style: "color:" + (delta > 0 ? "var(--red)" : "var(--green)") }, (delta > 0 ? "+" : "") + delta + "%"),
+      el("td", { style: "color:var(--dim)" }, a.cats || ""),
+      el("td", { style: "width:120px" }, sparkSVG(a.spark, 120, 24, catColors().news))));
+  }
+  v.append(el("div", { class: "panel" }, el("div", { class: "plabel" }, "WATCHLIST"),
+    el("table", {}, el("thead", {}, el("tr", {}, ...["ACTOR", "ROLE", "24H ITEMS", "VS PRIOR", "CATEGORY MIX", "24H PULSE"].map((h) => el("th", {}, h)))), tb)));
+  const hub = actors.slice().sort((a, b) => (b.items24 || 0) - (a.items24 || 0))[state.hub || 0] || actors[0];
+  const hubName = (hub && hub.name) ? String(hub.name) : "";
+  const links = (hub && hub.links && typeof hub.links === "object") ? hub.links : {};
+  const nodes = [];
+  for (const c of (Array.isArray(links.cves) ? links.cves : [])) nodes.push({ l: String(c), k: "CVE" });
+  for (const t of (Array.isArray(links.tags) ? links.tags : [])) nodes.push({ l: String(t), k: "TAG" });
+  for (const s of (Array.isArray(links.srcs) ? links.srcs : [])) nodes.push({ l: (feeds.find((f) => f.id === s) || { name: String(s) }).name, k: "SRC" });
+  const W = 560, H = 210, cx = W / 2, cy = H / 2;
+  const g = svEl("svg", { class: "graph", viewBox: "0 0 " + W + " " + H, width: "100%", role: "img",
+    "aria-label": "relationship map" });
+  nodes.forEach((n, i) => {
+    const ang = (i / nodes.length) * Math.PI * 2 - Math.PI / 2;
+    const rx = 200, ry = 82;
+    const x = cx + rx * Math.cos(ang), y = cy + ry * Math.sin(ang);
+    g.append(svEl("line", { x1: cx, y1: cy, x2: x, y2: y, class: "edge" }));
+    const c = svEl("circle", { cx: x, cy: y, r: 2.4, class: "node", fill: n.k === "CVE" ? "var(--mag)" : "var(--cyan)" });
+    c.addEventListener("click", () => { state.q = n.l; location.hash = "#/timeline"; route(); const q = $q("#q"); if (q) q.value = n.l; });
+    const ttl = svEl("title"); ttl.textContent = n.k + ": " + n.l; c.append(ttl); g.append(c);
+    const t = svEl("text", { x, y: y - 6, "text-anchor": "middle" }); t.textContent = n.l.length > 18 ? n.l.slice(0, 17) + "\u2026" : n.l; g.append(t);
+  });
+  const hubC = svEl("circle", { cx, cy, r: 5, class: "hub" }); g.append(hubC);
+  const hubT = svEl("text", { x: cx, y: cy + 14, "text-anchor": "middle", "font-size": 9, fill: "var(--text)" });
+  hubT.textContent = "@" + hubName; g.append(hubT);
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "RELATIONSHIP MAP",
+      el("span", { class: "r" }, ...actors.map((a, i) => el("button", { class: "chip", style: "margin-left:4px",
+        onclick(){ state.hub = i; render(); } }, a.name))),
+    el("div", { class: "pad graphwrap" }, g),
+    el("div", { class: "hint pad", text: "Static layout from build data. Click a node to filter the timeline. Click an actor name to recenter." }))));
+}
+
+function viewFeeds(v){
+  const tb = el("tbody");
+  const now24 = items.length;
+  for (const f of feeds){
+    const stale = isStaleFeed(f);
+    const health = f.health === "err" ? ["ERR", "err"] : stale ? ["STALE", "warn"] : ["OK", "ok"];
+    const row = el("tr", { class: "feedrow " + (f.health === "err" ? "err" : stale ? "warn" : "") },
+      el("td", {}, el("div", { class: "fname", text: f.name || "" }), el("div", { class: "fsub", text: "CLASS " + (f.cls || "FEED") + " / EVERY " + (f.interval || 0) + "M" })),
+      el("td", {}, "+" + (f.new24 || 0)),
+      el("td", {}, fmtAgeAgo(f.ageMin)),
+      el("td", {}, traceSVG(f.pulls, 96, 12)),
+      el("td", {}, traceSVG(f.up, 96, 12)),
+      el("td", { style: "color:var(--dim);max-width:240px", text: f.latest || "" }),
+      el("td", {}, el("span", { class: "hchip " + health[1], text: health[0] })));
+    row.addEventListener("click", () => { state.feedOpen = state.feedOpen === f.id ? null : f.id; render(); });
+    tb.append(row);
+    if (state.feedOpen === f.id){
+      const recent = itemsSorted().filter((i) => i.src === f.name).slice(0, 3);
+      tb.append(el("tr", { class: "fdetail" }, el("td", { colspan: 7 },
+        el("div", { style: "display:flex;gap:24px;flex-wrap:wrap;margin-bottom:6px" },
+          el("span", {}, "UPTIME 24H ", traceSVG(f.up, 160, 10)),
+          el("span", {}, "PULL LATENCY ", traceSVG(f.pulls, 160, 10))),
+        ...(recent.length ? recent.map((i) => el("div", { class: "fitem" },
+          el("b", { text: i.title }), " \u2014 " + fmtWhen(i.ts))) :
+          [el("div", { class: "fitem", text: "NO ITEMS FROM THIS SOURCE IN CURRENT BUILD." })]))));
+    }
+  }
+  v.append(el("div", { class: "hint", style: "margin-bottom:8px", text: "SOURCE REGISTRY / CLICK A ROW FOR ACTIVITY" }));
+  v.append(el("div", { class: "panel" }, el("div", { class: "plabel" }, "FEEDS", el("span", { class: "r", text: feeds.length + " SOURCES / " + now24 + " ITEMS" })),
+    el("table", {}, el("thead", {}, el("tr", {}, ...["SOURCE", "NEW 24H", "LAST PULL", "PULL TRACE", "UPTIME TRACE", "LATEST", "HEALTH"].map((h) => el("th", {}, h)))), tb)));
+}
+
+function viewStatus(v){
+  const stats = serviceStats();
+  const cfresh = feeds.length - staleFeeds().length;
+  const t = threatcon();
+  const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  const kpis = el("div", { class: "kpis" },
+    kpi("SERVICES", pad(stats.up) + "/" + pad(stats.total), stats.down ? "crit" : "ok",
+      stats.down ? stats.down + " unavailable" : (stats.unknown ? stats.unknown + " unknown" : "all up")),
+    kpi("COLLECTORS", pad(cfresh) + "/" + pad(feeds.length), cfresh < feeds.length ? "warn" : "ok",
+      staleFeeds().length ? staleFeeds().length + " stale" : "all fresh"),
+    kpi("INTEL ITEMS", String(items.length), "", items.filter(isHot).length + " hot"),
+    kpi("THREATCON", t.name, "", "SCORE " + t.score.toFixed(1) + " / BUILD #" + BUILD));
+  kpis.children[3].firstElementChild.nextElementSibling.style.color = t.color;
+  v.append(kpis);
+  const dn = downServices();
+  if (stats.down){
+    const worst = itemsSorted().find(isHot);
+    v.append(el("div", { class: "incstrip" },
+      el("span", { class: "h", text: "!! INCIDENT" }),
+      el("span", { class: "t", text: (dn.length ? dn.map((s) => s.name).join(", ") : stats.down + " SERVICE(S)") + " DOWN" + (worst ? " - hot intel running: " + worst.title : "") }),
+      el("span", { class: "ago", text: "DETECT " + fmtWhen(NOW - 41 * 6e4) })));
+  }
+  const stb = el("tbody");
+  for (const s of services){
+    const lc = s.state !== "UP" ? "down" : s.ms > 40 ? "mid" : "";
+    const st = s.state === "UP" ? "UP" : s.state === "DOWN" ? "DOWN" : "UNKNOWN";
+    stb.append(el("tr", {},
+      el("td", { style: "font-family:var(--sans);font-size:13px" }, s.name || ""),
+      el("td", { style: "color:var(--dim)" }, s.probe || ""),
+      el("td", {}, latBars(s.lat || [])),
+      el("td", { class: "latnum " + lc, text: (s.ms === null || s.ms === undefined) ? "\u2014" : s.ms + " ms" }),
+      el("td", {}, el("span", { class: "hchip " + (st === "UP" ? "ok" : st === "DOWN" ? "err" : "warn"), text: st }))));
+  }
+  const rows = feeds.map((f) => {
+    const interval = Number(f.interval) || 0;
+    const stale = isStaleFeed(f);
+    const cls = !stale ? "" : ((f.ageMin === null || f.ageMin === undefined || f.ageMin > interval * 3) ? "bad" : "mid");
+    return el("div", { class: "frow" },
+      el("span", { class: "nm", text: f.name || "" }),
+      el("span", {}, traceSVG(f.pulls, 60, 9)),
+      el("span", { class: "age " + cls, text: fmtAge(f.ageMin) }));
+  });
+  const telemetry = el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "SERVICE TELEMETRY", el("span", { class: "r", text: "LAST 10 PROBES" })),
+    el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "TARGET"), el("th", {}, "PROBE"), el("th", {}, "LATENCY"), el("th", {}, "NOW"), el("th", {}, "STATE"))),
+      stb));
+  const freshness = el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "COLLECTOR FRESHNESS", el("span", { class: "r", text: "SINCE LAST PULL" })),
+    el("div", { class: "pad" }, el("div", { class: "freshcol" }, ...rows)));
+  v.append(el("div", { class: "grid2" }, telemetry, freshness));
+}
+function viewArchive(v){
+  const cat = el("select", { "aria-label": "Category filter", onchange(e){ state.cat = e.target.value; render(); } },
+    ...[["all", "ALL CATEGORIES"], ["news", "NEWS"], ["vuln", "VULN"], ["scene", "SCENE"], ["raw", "RAW"]].map(([k, l]) =>
+      el("option", { value: k, selected: k === state.cat }, l)));
+  const btn = el("button", { class: "btn", onclick(){ exportJSON(); } }, "Export JSON");
+  const shown = itemsSorted().filter((i) => (state.cat === "all" || i.cat === state.cat) && passQ(i));
+  const SK = { ts: (a, b) => a.ts - b.ts, src: (a, b) => a.src.localeCompare(b.src), cat: (a, b) => a.cat.localeCompare(b.cat), title: (a, b) => a.title.localeCompare(b.title) };
+  shown.sort((a, b) => SK[state.sort.k](a, b) * state.sort.dir);
+  const head = (key, label) => el("th", { style: "cursor:pointer", onclick(){
+      if (state.sort.k === key) state.sort.dir = -state.sort.dir; else { state.sort.k = key; state.sort.dir = 1; }
+      render(); } }, label + (state.sort.k === key ? (state.sort.dir === 1 ? " \u2191" : " \u2193") : ""));
+  const tb = el("tbody");
+  shown.forEach((it) => tb.append(el("tr", {},
+    el("td", {}, fmtWhen(it.ts)), el("td", { style: "color:var(--dim)" }, it.src),
+    el("td", {}, el("span", { class: "tag cat-" + it.cat, text: it.cat })),
+    el("td", {}, it.title))));
+  v.append(el("div", { class: "bar" }, cat, btn, el("span", { class: "hint", text: "click a header to sort" })),
+    el("div", { class: "panel" }, el("div", { class: "plabel" }, "Archive", el("span", { class: "r", text: shown.length + " OF " + items.length })),
+      el("table", {}, el("thead", {}, el("tr", {}, head("ts", "Time"), head("src", "Source"), head("cat", "Cat"), head("title", "Title"))), tb)));
+}
+
+/* ---------------- assets ---------------- */
+function trunc(s, n){
+  const t = String(s === null || s === undefined ? "" : s);
+  return t.length > n ? t.slice(0, Math.max(1, n - 1)) + "\u2026" : t;
+}
+function critClass(c){ return "crit-" + clampInt(c, 1, 5, 1); }
+function critMeter(c){
+  const n = clampInt(c, 1, 5, 1);
+  return el("span", { class: "critmeter", title: "criticality " + n + " of 5", "aria-label": "criticality " + n + " of 5" },
+    ...Array.from({ length: 5 }, (_, i) => el("i", { class: i < n ? "on" : "" })));
+}
+function matchBadge(it, small){
+  if (!it || !Array.isArray(it.matched_assets) || !it.matched_assets.length) return null;
+  const n = it.matched_assets.length;
+  return el("span", { class: "tag match" + (small ? " small" : ""), text: "ASSET MATCH " + n,
+    title: "matched assets: " + it.matched_assets.join(", "),
+    onclick(e){ e.stopPropagation(); state.assetSel = it.matched_assets[0]; location.hash = "#/assets"; route(); } });
+}
+function assetCorrs(a){
+  const map = new Map();
+  for (const c of a.correlations) map.set(c.asset_id + "|" + c.event_id + "|" + c.rule, c);
+  for (const c of correlations) if (c.asset_id === a.id) map.set(c.asset_id + "|" + c.event_id + "|" + c.rule, c);
+  return [...map.values()];
+}
+function corrRow(c){
+  const cls = c.classification || "CORRELATED";
+  const conf = Math.round(clamp01(c.confidence) * 100) + "%";
+  const age = c.ts ? fmtAgeAgo(agoMin(c.ts)) : "NO TIME";
+  const hot = Math.round(c.hot);
+  const src = [c.source, c.category, c.event_id].filter(Boolean).join(" / ");
+  return el("div", { class: "corr" },
+    el("div", { class: "corr-top" },
+      el("span", { class: "tag corr-class", text: cls }),
+      el("span", { class: "corr-conf", text: conf }),
+      el("span", { class: "corr-rule", text: c.rule || "UNSPECIFIED RULE" }),
+      el("span", { class: "corr-hot" + (c.hot >= 70 ? " hot" : ""), text: "HOT " + hot }),
+      el("span", { class: "corr-age", text: age })),
+    el("div", { class: "corr-title", text: c.title || ("EVENT " + (c.event_id || "UNKNOWN")) }),
+    c.evidence ? el("div", { class: "corr-ev", text: c.evidence }) : null,
+    src ? el("div", { class: "corr-src", text: src }) : null);
+}
+function depChip(id, kind, reason){
+  const exists = assetById.has(id);
+  const attrs = { class: "dep-chip" + (exists ? " clickable" : ""), title: reason || id };
+  if (exists) attrs.onclick = (e) => { if (e && e.stopPropagation) e.stopPropagation(); state.assetSel = id; render(); };
+  return el("span", attrs, el("b", { text: assetName(id) }),
+    kind ? el("span", { class: "dep-kind", text: kind }) : null,
+    reason ? el("span", { class: "dep-reason", text: reason }) : null);
+}
+function assetCard(a){
+  const corrs = assetCorrs(a);
+  const deps = a.dependencies.map((d) => depChip(d.id, d.kind, d.reason));
+  const dependents = a.dependents.map((id) => depChip(id, "", ""));
+  const impact = a.impact.slice().sort((x, y) => x.depth - y.depth || y.criticality - x.criticality ||
+    x.asset_id.localeCompare(y.asset_id));
+  const impactEls = [];
+  for (const im of impact.slice(0, 3)){
+    const path = im.path.length ? im.path.map(assetName) : [assetName(im.asset_id)];
+    impactEls.push(el("div", { class: "impact-item" },
+      el("b", { text: assetName(im.asset_id) }),
+      "  depth " + im.depth + " / crit " + im.criticality,
+      el("div", { class: "impact-path", text: "path: " + path.join(" > ") })));
+  }
+  if (impact.length > 3) impactEls.push(el("div", { class: "hint", text: "+" + (impact.length - 3) + " more impacted assets" }));
+  const row = (label, vals, emptyText) => el("div", { class: "asset-row" },
+    el("span", { class: "lbl", text: label }),
+    el("div", { class: "vals" }, ...(vals.length ? vals : [el("span", { class: "none", text: emptyText || "NONE" })])));
+  const chips = (arr, cls) => arr.map((v) => el("span", { class: "tag" + (cls ? " " + cls : ""), text: v }));
+  const meta = [];
+  if (a.owner) meta.push(el("span", {}, "OWNER ", el("b", { text: a.owner })));
+  if (a.location) meta.push(el("span", {}, "LOC ", el("b", { text: a.location })));
+  if (a.source) meta.push(el("span", {}, "SOURCE ", el("b", { text: a.source })));
+  return el("div", { class: "asset-card " + critClass(a.criticality) + (state.assetSel === a.id ? " sel" : ""),
+      "data-asset": a.id },
+    el("div", { class: "asset-head" },
+      el("span", { class: "asset-name", text: a.name }),
+      el("span", { class: "asset-id", text: a.id }),
+      el("span", { class: "tag asset-kind", text: a.kind }),
+      el("span", { class: "critwrap" }, critMeter(a.criticality),
+        el("span", { class: "critlabel", text: "CRIT " + a.criticality + "/5" })),
+      el("button", { class: "abtn", onclick(e){ e.stopPropagation();
+        state.assetSel = state.assetSel === a.id ? null : a.id; render(); } },
+        state.assetSel === a.id ? "CLEAR" : "FOCUS")),
+    meta.length ? el("div", { class: "asset-meta" }, ...meta) : null,
+    a.software.length ? row("SOFTWARE", chips(a.software)) : null,
+    a.cves.length ? row("CVES", chips(a.cves, "cve")) : null,
+    a.indicators.length ? row("INDICATORS", chips(a.indicators)) : null,
+    a.tags.length ? row("TAGS", chips(a.tags)) : null,
+    row("DEPENDS ON", deps, "NO DEPENDENCIES"),
+    row("DEPENDENTS", dependents, "NO DEPENDENTS"),
+    row("IMPACT", impactEls, "NO DOWNSTREAM IMPACT"),
+    row("CORRELATIONS", corrs.length ? [el("div", { class: "corr-list" }, ...corrs.map(corrRow))] : [], "NO CORRELATIONS"));
+}
+function assetEdgeList(){
+  const ids = new Set(assets.map((a) => a.id));
+  const seen = new Set(), out = [];
+  for (const e of assetEdges){
+    if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) continue;
+    const key = e.from + ">" + e.to + ">" + e.kind;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(e);
+  }
+  return out;
+}
+function assetGraph(){
+  const W = 760, H = 460, cx = W / 2, cy = H / 2, rx = 300, ry = 168;
+  const ordered = assets.slice().sort((a, b) => b.criticality - a.criticality ||
+    a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const pos = new Map();
+  ordered.forEach((a, i) => {
+    const ang = ordered.length === 1 ? -Math.PI / 2 : (i / ordered.length) * Math.PI * 2 - Math.PI / 2;
+    pos.set(a.id, [cx + rx * Math.cos(ang), cy + ry * Math.sin(ang)]);
+  });
+  const g = svEl("svg", { class: "assetmap", viewBox: "0 0 " + W + " " + H, width: "100%", role: "img",
+    "aria-label": "asset dependency map" });
+  const edges = assetEdgeList();
+  const dirSet = new Set(edges.map((e) => e.from + ">" + e.to));
+  for (const e of edges){
+    const p0 = pos.get(e.from), p1 = pos.get(e.to);
+    if (!p0 || !p1) continue;
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const reciprocal = dirSet.has(e.to + ">" + e.from);
+    const off = reciprocal ? 6 : 0;
+    const ox = -uy * off, oy = ux * off;
+    const sx = p0[0] + ux * 15 + ox, sy = p0[1] + uy * 15 + oy;
+    const tx = p1[0] - ux * 17 + ox, ty = p1[1] - uy * 17 + oy;
+    const ang = Math.atan2(dy, dx);
+    const size = 7.5;
+    const a1x = tx - size * Math.cos(ang - 0.45), a1y = ty - size * Math.sin(ang - 0.45);
+    const a2x = tx - size * Math.cos(ang + 0.45), a2y = ty - size * Math.sin(ang + 0.45);
+    const line = svEl("line", { x1: sx.toFixed(1), y1: sy.toFixed(1), x2: tx.toFixed(1), y2: ty.toFixed(1), class: "aedge" });
+    const arrow = svEl("polygon", { points: tx.toFixed(1) + "," + ty.toFixed(1) + " " + a1x.toFixed(1) + "," + a1y.toFixed(1) +
+      " " + a2x.toFixed(1) + "," + a2y.toFixed(1), class: "aarrow" });
+    const ttl = svEl("title");
+    ttl.textContent = e.from + " -> " + e.to + (e.kind ? " (" + e.kind + ")" : "") +
+      (e.reason ? ": " + e.reason : "") + (e.source ? " [" + e.source + "]" : "");
+    g.append(svEl("g", { class: "edgeg" }, line, arrow, ttl));
+  }
+  for (const a of ordered){
+    const p = pos.get(a.id);
+    const x = p[0], y = p[1];
+    const selected = state.assetSel === a.id;
+    const corrs = assetCorrs(a);
+    const ng = svEl("g", { class: "anode " + critClass(a.criticality) + (selected ? " sel" : "") +
+      (corrs.length ? " hascorr" : "") });
+    const ttl = svEl("title");
+    ttl.textContent = a.name + " [" + a.id + "] - " + a.kind + ", criticality " + a.criticality +
+      (corrs.length ? ", " + corrs.length + " correlations" : "");
+    ng.append(ttl, svEl("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: selected ? 17 : 14 }));
+    if (corrs.length) ng.append(svEl("circle", { cx: (x + 11).toFixed(1), cy: (y - 11).toFixed(1), r: 3, class: "corrdot" }));
+    const lbl = svEl("text", { x: x.toFixed(1), y: (y + 29).toFixed(1), "text-anchor": "middle" });
+    lbl.textContent = trunc(a.name, 16);
+    const sub = svEl("text", { x: x.toFixed(1), y: (y + 40).toFixed(1), "text-anchor": "middle", class: "asub" });
+    sub.textContent = trunc(a.kind, 12) + " / C" + a.criticality;
+    ng.append(lbl, sub);
+    ng.addEventListener("click", () => { state.assetSel = a.id; render(); });
+    g.append(ng);
+  }
+  return g;
+}
+function viewAssets(v){
+  if (!assets.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "ASSET INVENTORY", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO ASSET INVENTORY" }),
+        el("div", { class: "empty-sub", text: "Add feeds/assets.csv and feeds/dependencies.csv, then run board.py to build the asset graph." }))));
+    return;
+  }
+  const kcell = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  const kindEntries = Object.entries(assetSummary.by_kind).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const spofNames = assetSummary.spofs.map(assetName);
+  const summary = el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "ASSET POSTURE", el("span", { class: "r", text: "INVENTORY + CORRELATION" })),
+    el("div", { class: "pad" },
+      el("div", { class: "asset-kpis" },
+        kcell("ASSETS", String(assetSummary.total), "", assets.length + " loaded"),
+        kcell("CRITICAL", String(assetSummary.critical), assetSummary.critical ? "crit" : "", "criticality 4-5"),
+        kcell("CORRELATED ASSETS", String(assetSummary.correlated_assets), assetSummary.correlated_assets ? "warn" : "", "matched to intel"),
+        kcell("CORRELATIONS", String(assetSummary.correlations), assetSummary.correlations ? "warn" : "", "active links"),
+        kcell("SPOF", String(assetSummary.spofs.length), assetSummary.spofs.length ? "warn" : "", "single points of failure")),
+      el("div", { class: "kindrow" },
+        el("span", { class: "kindlabel", text: "BY KIND" }),
+        ...(kindEntries.length ? kindEntries.map(([k, n]) =>
+          el("span", { class: "kindstat" }, el("b", { text: String(n) }), " " + k)) :
+          [el("span", { class: "none", text: "NONE" })])),
+      spofNames.length ? el("div", { class: "kindrow spofrow" },
+        el("span", { class: "kindlabel", text: "SPOF" }),
+        ...spofNames.map((n) => el("span", { class: "tag spof-tag", text: n }))) : null));
+  const edges = assetEdgeList();
+  const graph = assetGraph();
+  const legend = el("div", { class: "maplegend assetlegend" },
+    ...[5, 4, 3, 2, 1].map((c) => el("span", {}, el("i", { class: "critdot crit-" + c }), "C" + c)),
+    el("span", {}, el("i", { class: "corrdot-mark" }), "CORRELATED"),
+    el("span", { style: "margin-left:auto", text: "CLICK NODE TO SELECT" +
+      (state.assetSel ? " - " + trunc(assetName(state.assetSel), 20) : "") }));
+  v.append(summary,
+    el("div", { class: "panel asset-map-panel" },
+      el("div", { class: "plabel" }, "DEPENDENCY MAP",
+        el("span", { class: "r", text: assets.length + " NODES / " + edges.length + " EDGES" })),
+      el("div", { class: "assetmapbox" }, graph),
+      legend));
+  const sorted = assets.slice().sort((a, b) => b.criticality - a.criticality ||
+    a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  let selCard = null;
+  const cards = sorted.map((a) => {
+    const card = assetCard(a);
+    if (a.id === state.assetSel) selCard = card;
+    return card;
+  });
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "ASSET INVENTORY",
+      el("span", { class: "r" }, el("span", { text: sorted.length + " ASSETS" }),
+        state.assetSel ? el("button", { class: "abtn", style: "margin-left:8px",
+          onclick(){ state.assetSel = null; render(); } }, "SHOW ALL") : null)),
+    el("div", { class: "pad assetlist" }, ...cards)));
+  if (selCard && typeof selCard.scrollIntoView === "function"){
+    try { selCard.scrollIntoView({ block: "center" }); } catch (e) {}
+  }
+}
+
+/* ---------------- consequence ---------------- */
+function assetChip(id, cls){
+  const known = assetById.has(id);
+  const name = assetName(id);
+  const title = (known ? name + " [" + id + "]" : (id || "?")) + " - open in ASSETS";
+  return el("button", { class: "path-chip" + (cls ? " " + cls : "") + (known ? " known" : " unknown"),
+      title, "data-asset": id,
+      onclick(e){ if (e && e.stopPropagation) e.stopPropagation(); state.assetSel = id; location.hash = "#/assets"; route(); } },
+    el("span", { class: "chip-name", text: name }),
+    known && name !== id ? el("span", { class: "chip-id", text: id }) : null);
+}
+function classBadge(cls){
+  const label = strOr(cls, "").trim() || "SIMULATED";
+  return el("span", { class: "class-badge classification-badge " + label.toLowerCase(),
+    title: "classification " + label, text: label });
+}
+function assumptionBlock(list, collapsible){
+  if (!Array.isArray(list) || !list.length) return null;
+  const items = el("ul", { class: "assumption-list" }, ...list.map((a) => el("li", { text: a })));
+  if (collapsible){
+    return el("details", { class: "assumptions" },
+      el("summary", { text: "ASSUMPTIONS (" + list.length + ")" }), items);
+  }
+  return el("div", { class: "assumptions" },
+    el("span", { class: "assumption-label", text: "ASSUMPTIONS" }), items);
+}
+const fmtSigned = (n) => { const v = Math.round(numOr(n, 0)); return (v > 0 ? "+" : "") + v; };
+function fmtDurMin(min){
+  const n = Math.max(0, Math.round(numOr(min, 0)));
+  if (n < 60) return n + "M";
+  const h = Math.floor(n / 60), mm = n % 60;
+  return mm ? h + "H" + pad(mm) + "M" : h + "H";
+}
+function fmtTimelineMin(min){
+  const n = Math.max(0, Math.round(numOr(min, 0)));
+  if (n === 0) return "0H";
+  if (n < 60) return n + "M";
+  if (n % 60 === 0) return (n / 60) + "H";
+  return Math.floor(n / 60) + "H" + pad(n % 60) + "M";
+}
+function fmtSavedDur(min){
+  const n = Math.round(numOr(min, 0));
+  if (n > 0) return "+" + fmtDurMin(n);
+  if (n < 0) return "-" + fmtDurMin(-n);
+  return "0M";
+}
+const fmtHours = (n) => {
+  const v = Math.max(0, numOr(n, 0));
+  return (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)) + "h";
+};
+function recoveryTable(rec){
+  const tb = el("tbody");
+  for (const iv of rec.interventions){
+    const res = iv.result;
+    const isBest = !!rec.best_downtime_intervention && rec.best_downtime_intervention === iv.id;
+    tb.append(el("tr", { class: "recovery-item-row" + (isBest ? " best" : "") },
+      el("td", { class: "iv-name" },
+        el("div", { class: "iv-title" },
+          el("span", { text: iv.name || iv.id || "INTERVENTION" }),
+          isBest ? el("span", { class: "best-badge best-downtime", text: "BEST-DOWNTIME" }) : null),
+        iv.type ? el("div", { class: "iv-assumption", text: iv.type }) : null),
+      el("td", { text: res ? fmtDurMin(res.downtime_minutes) : "-" }),
+      el("td", { class: res && res.critical_downtime_minutes ? "crit-cell" : "",
+        text: res ? fmtDurMin(res.critical_downtime_minutes) : "-" }),
+      el("td", { class: "reduction" + (iv.downtime_reduction_minutes > 0 ? " positive" : ""),
+        text: fmtSavedDur(iv.downtime_reduction_minutes) }),
+      el("td", { class: "reduction" + (iv.critical_downtime_reduction_minutes > 0 ? " positive" : ""),
+        text: fmtSavedDur(iv.critical_downtime_reduction_minutes) })));
+  }
+  return el("div", { class: "recovery-wrap" },
+    el("table", { class: "recovery-table" },
+      el("thead", {}, el("tr", {}, ...["INTERVENTION", "DOWNTIME", "CRITICAL DOWNTIME", "SAVED", "CRITICAL SAVED"]
+        .map((h) => el("th", {}, h)))),
+      tb));
+}
+function recoveryBlock(sc){
+  const rec = sc.recovery;
+  if (!rec) return null;
+  const box = el("div", { class: "recovery-block" },
+    el("div", { class: "recovery-head" },
+      el("span", { class: "meta-lbl", text: "RECOVERY PLANNING" }),
+      classBadge(rec.classification || "SIMULATED"),
+      el("span", { class: "inc-stat", text: "HORIZON " + fmtDurMin(rec.horizon_min) })));
+  const b = rec.baseline;
+  if (!b){
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO RECOVERY BASELINE" }));
+  } else {
+    const fullTxt = b.full_recovery_min === null ? "NOT FULLY RECOVERED" : "FULL RECOVERY T+" + fmtTimelineMin(b.full_recovery_min);
+    box.append(el("div", { class: "recovery-baseline" },
+      el("span", { class: "inc-stat", text: "ASSET-HOURS " + fmtHours(b.asset_hours) }),
+      el("span", { class: "inc-stat", text: "CRITICAL ASSET-HOURS " + fmtHours(b.critical_asset_hours) }),
+      el("span", { class: "inc-stat", text: "DOWNTIME " + fmtDurMin(b.downtime_minutes) }),
+      el("span", { class: "inc-stat", text: "CRITICAL DOWNTIME " + fmtDurMin(b.critical_downtime_minutes) }),
+      el("span", { class: "inc-stat" + (b.full_recovery_min === null ? " crit" : ""), text: fullTxt }),
+      el("span", { class: "inc-stat" + (b.unrecovered.length ? " crit" : ""),
+        text: "UNRECOVERED " + b.unrecovered.length }),
+      b.unknown_recovery.length ? el("span", { class: "inc-stat",
+        text: "UNKNOWN " + b.unknown_recovery.length }) : null));
+    if (b.timeline.length){
+      const rows = b.timeline.slice().sort((x, y) => x.minute - y.minute);
+      const tl = el("div", { class: "recovery-timeline" });
+      for (const row of rows){
+        const ids = row.down.length ? row.down : row.critical_down;
+        const shownIds = ids.slice(0, 4);
+        const extra = ids.length - shownIds.length;
+        tl.append(el("div", { class: "recovery-trow" },
+          el("span", { class: "rt-time", text: "T+" + fmtTimelineMin(row.minute) }),
+          el("span", { class: "inc-stat", text: "DOWN " + row.down_count }),
+          el("span", { class: "inc-stat" + (row.critical_count ? " crit" : ""), text: "CRITICAL " + row.critical_count }),
+          el("div", { class: "rt-assets" }, ...shownIds.map((id) => assetChip(id)),
+            extra > 0 ? el("span", { class: "hint", text: "+" + extra + " more" }) : null)));
+      }
+      box.append(el("div", { class: "recovery-tl-wrap" },
+        el("span", { class: "meta-lbl", text: "TIMELINE" }), tl));
+    }
+  }
+  if (rec.interventions.length) box.append(recoveryTable(rec));
+  else box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO RECOVERY INTERVENTIONS DEFINED" }));
+  const assump = assumptionBlock(rec.assumptions, true);
+  if (assump) box.append(assump);
+  return box;
+}
+function viewConsequence(v){
+  const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  const critIncidents = incidents.filter((i) => i.critical_impacted > 0).length;
+  v.append(el("div", { class: "kpis consequence-kpis" },
+    kpi("ATTACK PATHS", String(attackSummary.paths), attackSummary.paths ? "warn" : "",
+      attackSummary.entries.length + " entries / " + attackSummary.targets.length + " targets"),
+    kpi("COMPOUND INCIDENTS", String(incidentSummary.count),
+      incidentSummary.count ? (critIncidents ? "crit" : "warn") : "",
+      incidentSummary.count ? incidentSummary.events + " events / " + incidentSummary.affected_assets + " affected" : "no correlated compounds"),
+    kpi("WHAT-IF SCENARIOS", String(scenarioSummary.count), scenarioSummary.with_improvement ? "warn" : "",
+      scenarioSummary.with_improvement + " with improvement"),
+    kpi("AFFECTED ASSETS", String(incidentSummary.affected_assets), incidentSummary.affected_assets ? "warn" : "",
+      "max depth " + incidentSummary.max_depth)));
+
+  const attackPanel = el("div", { class: "panel consequence-attack" },
+    el("div", { class: "plabel" }, "ATTACK PATHS",
+      el("span", { class: "r", text: attackPaths.length + " PATHS / MAX DEPTH " + attackSummary.max_depth })));
+  if (!attackPaths.length){
+    attackPanel.append(el("div", { class: "empty" },
+      el("div", { class: "empty-title", text: "NO ATTACK PATHS" }),
+      el("div", { class: "empty-sub", text: "Add access edges in feeds/access.csv between assets, then run board.py to simulate attack paths." })));
+  } else {
+    attackPanel.append(el("div", { class: "path-summary" },
+      el("span", { class: "meta-lbl", text: "ENTRIES" }), el("span", { class: "inc-stat", text: String(attackSummary.entries.length) }),
+      el("span", { class: "meta-lbl", text: "TARGETS" }), el("span", { class: "inc-stat", text: String(attackSummary.targets.length) }),
+      el("span", { class: "meta-lbl", text: "TECHNIQUES" }), el("span", { class: "inc-stat", text: String(attackSummary.techniques.length) })));
+    const list = el("div", { class: "path-list" });
+    for (const p of attackPaths){
+      const chain = p.path.length ? p.path : [p.entry, p.target].filter(Boolean);
+      const chainEl = el("div", { class: "path-chain" });
+      chain.forEach((id, i) => {
+        if (i) chainEl.append(el("span", { class: "path-arrow", text: "\u203a" }));
+        chainEl.append(assetChip(id));
+      });
+      if (!chain.length) chainEl.append(el("span", { class: "none", text: "NO PATH" }));
+      list.append(el("div", { class: "path-row attack-path" },
+        el("div", { class: "path-head" },
+          classBadge(p.classification),
+          el("span", { class: "path-depth", text: "DEPTH " + p.depth }),
+          p.target_criticality ? el("span", { class: "path-crit" },
+            el("span", { class: "meta-lbl", text: "TARGET CRIT" }),
+            critMeter(p.target_criticality),
+            el("span", { class: "critlabel", text: p.target_criticality + "/5" })) : null,
+          ...p.techniques.map((t) => el("span", { class: "tech-badge", text: t }))),
+        el("div", { class: "path-line" },
+          el("span", { class: "meta-lbl", text: "PATH" }), chainEl),
+        consequencePathEnds(p),
+        assumptionBlock(p.assumptions, true)));
+    }
+    attackPanel.append(list);
+  }
+  v.append(attackPanel);
+
+  const incidentPanel = el("div", { class: "panel consequence-incidents" },
+    el("div", { class: "plabel" }, "COMPOUND INCIDENTS",
+      el("span", { class: "r", text: incidentSummary.count + " INCIDENTS / " + incidentSummary.events + " EVENTS" })));
+  if (!incidents.length){
+    incidentPanel.append(el("div", { class: "empty" },
+      el("div", { class: "empty-title", text: "NO COMPOUND INCIDENTS" }),
+      el("div", { class: "empty-sub", text: "Requires correlated events that share assets within a time window. Run board.py after correlation to build compound incidents." })));
+  } else {
+    const list = el("div", { class: "consequence-list" });
+    for (const inc of incidents){
+      const evCount = Math.max(inc.events.length, inc.event_ids.length);
+      const card = el("div", { class: "incident-card" + (inc.critical_impacted ? " critical" : "") },
+        el("div", { class: "incident-head" },
+          el("span", { class: "incident-id", text: inc.id || "INCIDENT" }),
+          classBadge(inc.classification),
+          el("span", { class: "inc-stat", text: evCount + " EVENTS" }),
+          el("span", { class: "inc-stat", text: inc.shared_assets.length + " SHARED" }),
+          el("span", { class: "inc-stat", text: inc.affected_assets.length + " AFFECTED" }),
+          el("span", { class: "inc-stat" + (inc.critical_impacted ? " crit" : ""), text: inc.critical_impacted + " CRITICAL" }),
+          inc.max_depth ? el("span", { class: "inc-stat", text: "DEPTH " + inc.max_depth }) : null,
+          inc.window_hours ? el("span", { class: "inc-stat", text: "WINDOW " + (Math.round(inc.window_hours * 10) / 10) + "H" }) : null));
+      if (inc.events.length){
+        const evList = el("div", { class: "incident-events" });
+        for (const ev of inc.events){
+          evList.append(el("div", { class: "incident-event event-row" },
+            el("div", { class: "event-head" },
+              el("span", { class: "event-title", text: ev.title || ("EVENT " + (ev.event_id || "UNKNOWN")) }),
+              ev.hot ? el("span", { class: "event-hot" + (ev.hot >= 70 ? " hot" : ""), text: "HOT " + Math.round(ev.hot) }) : null),
+            el("div", { class: "event-meta" },
+              ev.source ? el("span", { class: "tag", text: ev.source }) : null,
+              ev.category ? el("span", { class: "tag cat-" + normCat(ev.category), text: ev.category }) : null,
+              ev.event_id ? el("span", { class: "event-id", text: ev.event_id }) : null,
+              ev.ts ? el("span", { class: "event-ts", text: fmtWhen(ev.ts) }) : null),
+            ev.matched_assets.length ? el("div", { class: "event-assets" },
+              el("span", { class: "meta-lbl", text: "MATCHED" }),
+              ...ev.matched_assets.map((id) => assetChip(id))) : null,
+            ev.impacted_assets.length ? el("div", { class: "event-assets" },
+              el("span", { class: "meta-lbl", text: "IMPACTED" }),
+              ...ev.impacted_assets.map((id) => assetChip(id))) : null));
+        }
+        card.append(evList);
+      }
+      if (inc.shared_assets.length){
+        card.append(el("div", { class: "incident-shared" },
+          el("span", { class: "meta-lbl", text: "SHARED ASSETS" }),
+          ...inc.shared_assets.map((id) => assetChip(id))));
+      }
+      if (inc.basis.length){
+        card.append(el("div", { class: "basis-block" },
+          el("span", { class: "meta-lbl", text: "BASIS" }),
+          el("div", { class: "basis-list" }, ...inc.basis.map((row) => el("div", { class: "basis-row" },
+            assetChip(row.a), el("span", { class: "basis-link", text: "<->" }), assetChip(row.b),
+            row.shared_assets.length ? el("span", { class: "basis-shared" },
+              el("span", { class: "meta-lbl", text: "SHARED" }),
+              ...row.shared_assets.map((id) => assetChip(id))) : null)))));
+      }
+      if (inc.spofs.length){
+        card.append(el("div", { class: "incident-spofs" },
+          el("span", { class: "meta-lbl", text: "SPOF" }),
+          ...inc.spofs.map((id) => el("span", { class: "tag spof-tag", text: assetName(id) }))));
+      }
+      const assump = assumptionBlock(inc.assumptions, false);
+      if (assump) card.append(assump);
+      list.append(card);
+    }
+    incidentPanel.append(list);
+  }
+  v.append(incidentPanel);
+
+  const scenarioPanel = el("div", { class: "panel consequence-whatif" },
+    el("div", { class: "plabel" }, "WHAT-IF SCENARIOS",
+      el("span", { class: "r", text: scenarioSummary.count + " SCENARIOS / " + scenarioSummary.with_improvement + " IMPROVED" })));
+  if (!scenarios.length){
+    scenarioPanel.append(el("div", { class: "empty" },
+      el("div", { class: "empty-title", text: "NO WHAT-IF SCENARIOS" }),
+      el("div", { class: "empty-sub", text: "Add scenario files in feeds/scenarios/*.json and run tools/whatif.py, then rebuild board.json with board.py." })));
+  } else {
+    const list = el("div", { class: "consequence-list" });
+    for (const sc of scenarios){
+      const card = el("div", { class: "scenario-card" },
+        el("div", { class: "scenario-head" },
+          el("span", { class: "scenario-name", text: sc.name || sc.id || "SCENARIO" }),
+          sc.id ? el("span", { class: "scenario-id", text: sc.id }) : null,
+          classBadge(sc.classification),
+          el("span", { class: "inc-stat scenario-duration",
+            text: "DURATION " + fmtDurMin(sc.recovery ? sc.recovery.horizon_min : sc.duration_min) })),
+        sc.description ? el("div", { class: "scenario-desc", text: sc.description }) : null,
+        el("div", { class: "scenario-failures" },
+          el("span", { class: "meta-lbl", text: "FAILURES" }),
+          ...(sc.failures.length ? sc.failures.map((id) => assetChip(id)) :
+            [el("span", { class: "none", text: "NONE" })])),
+        el("div", { class: "scenario-baseline" },
+          el("span", { class: "baseline-lbl", text: "BASELINE" }),
+          el("span", { class: "inc-stat", text: "AFFECTED " + sc.baseline.affected_count }),
+          el("span", { class: "inc-stat" + (sc.baseline.critical_affected ? " crit" : ""),
+            text: "CRITICAL " + sc.baseline.critical_affected }),
+          el("span", { class: "inc-stat", text: "MAX DEPTH " + sc.baseline.max_depth }),
+          el("span", { class: "inc-stat", text: "PREVENTED " + sc.baseline.prevented }),
+          el("span", { class: "inc-stat", text: "PROTECTED " + sc.baseline.protected })),
+        assumptionBlock(sc.assumptions, false));
+      if (!sc.interventions.length){
+        card.append(el("div", { class: "hint", style: "margin-top:8px", text: "NO INTERVENTIONS DEFINED" }));
+      } else {
+        const tb = el("tbody");
+        for (const iv of sc.interventions){
+          const isBest = iv.best || sc.best_intervention === iv.id ||
+            bestPairs.has(sc.id + "|" + iv.id);
+          const res = iv.result;
+          const redAff = iv.reduction.affected, redCrit = iv.reduction.critical;
+          tb.append(el("tr", { class: "whatif-row" + (isBest ? " best" : "") },
+            el("td", { class: "iv-name" },
+              el("div", { class: "iv-title" },
+                el("span", { text: iv.name || iv.id || "INTERVENTION" }),
+                isBest ? el("span", { class: "best-badge", text: "BEST" }) : null),
+              iv.assumption ? el("div", { class: "iv-assumption", text: iv.assumption }) : null,
+              iv.assets.length ? el("div", { class: "iv-assets" },
+                ...iv.assets.map((id) => assetChip(id))) : null),
+            el("td", {}, iv.type ? el("span", { class: "tag", text: iv.type }) : el("span", { class: "none", text: "-" })),
+            el("td", { text: String(res.protected) }),
+            el("td", { text: String(res.prevented) }),
+            el("td", { text: String(res.affected_count) }),
+            el("td", { class: res.critical_affected ? "crit-cell" : "", text: String(res.critical_affected) }),
+            el("td", { class: "reduction" + ((redAff > 0 || redCrit > 0) ? " positive" : ""),
+              text: fmtSigned(redAff) + " affected / " + fmtSigned(redCrit) + " critical" })));
+        }
+        card.append(el("div", { class: "whatif-wrap" },
+          el("table", { class: "whatif-table" },
+            el("thead", {}, el("tr", {}, ...["INTERVENTION", "TYPE", "PROTECTED", "PREVENTED", "AFFECTED", "CRITICAL", "REDUCTION"]
+              .map((h) => el("th", {}, h)))),
+            tb)));
+      }
+      const rb = recoveryBlock(sc);
+      if (rb) card.append(rb);
+      list.append(card);
+    }
+    scenarioPanel.append(list);
+  }
+  v.append(scenarioPanel);
+}
+function consequencePathEnds(p){
+  if (!p.entry || !p.target) return null;
+  if (p.path.length && p.path.includes(p.entry) && p.path.includes(p.target)) return null;
+  return el("div", { class: "path-endpoints" },
+    el("span", { class: "meta-lbl", text: "ENTRY" }), assetChip(p.entry),
+    el("span", { class: "path-arrow", text: "\u203a" }),
+    el("span", { class: "meta-lbl", text: "TARGET" }), assetChip(p.target),
+    p.depth ? el("span", { class: "path-depth", text: "DEPTH " + p.depth }) : null);
+}
+
+/* ---------------- operational memory ---------------- */
+const fmtTimeOr = (v) => v ? fmtWhen(v) : "UNKNOWN";
+function memoryEmpty(){
+  return !memoryComparisons.length && !memoryCorrections.length &&
+    !memorySummary.predictions && !memorySummary.outcomes && !memorySummary.compared &&
+    !memorySummary.matched && !memorySummary.mismatched && !memorySummary.corrections;
+}
+function memoryGuardBanner(){
+  const sum = memorySummary;
+  const unvalidated = sum.accuracy_claim !== true;
+  return el("div", { class: "memory-guard" + (unvalidated ? " unvalidated" : ""), role: "note" },
+    el("span", { class: "guard-badge", text: unvalidated ? "NOT A VALIDATED ACCURACY CLAIM" : "ACCURACY CLAIM FLAGGED" }),
+    el("span", { class: "guard-item", text: "VALIDATION STATUS: " + sum.validation_status }),
+    el("span", { class: "guard-item", text: "MIN VALIDATION SAMPLE: " + sum.min_validation_sample }),
+    el("span", { class: "guard-caveat",
+      text: sum.caveat || "No validated accuracy claim. Comparisons are review evidence only." }));
+}
+function memoryCompareCard(c){
+  const st = c.status === "match" ? "match" : (c.status === "mismatch" ? "mismatch" : "unknown");
+  const label = st === "match" ? "MATCH" : (st === "mismatch" ? "MISMATCH" : "UNKNOWN");
+  const subject = c.subject_id ? (assetById.has(c.subject_id) ? assetName(c.subject_id) : c.subject_id) : "";
+  const chipsRow = (lbl, ids, cls) => el("div", { class: "mc-row" },
+    el("span", { class: "meta-lbl", text: lbl }),
+    el("div", { class: "mc-chips" },
+      ...(ids.length ? ids.map((id) => assetChip(id, cls)) : [el("span", { class: "none", text: "NONE" })])));
+  return el("div", { class: "memory-compare " + st },
+    el("div", { class: "mc-head" },
+      el("span", { class: "mc-kind", text: (c.kind || "OUTCOME").toUpperCase() }),
+      subject ? el("span", { class: "mc-subject", text: subject }) : null,
+      el("span", { class: "mem-badge " + st, text: label }),
+      el("span", { class: "mc-when", text: fmtTimeOr(c.observed_at) }),
+      c.outcome_id ? el("span", { class: "mc-id", text: "OUTCOME " + c.outcome_id }) : null,
+      c.prediction_id ? el("span", { class: "mc-id", text: "PREDICTION " + c.prediction_id }) : null),
+    chipsRow("PREDICTED", c.predicted_affected, ""),
+    chipsRow("ACTUAL", c.actual_affected, ""),
+    chipsRow("MISSED", c.missed_affected, "missed"),
+    chipsRow("FALSE", c.false_affected, "false-positive"),
+    c.notes ? el("div", { class: "mc-notes", text: c.notes }) : null);
+}
+function memoryCorrectionCard(c){
+  const typeLabel = c.type === "missed_impact" ? "MISSED IMPACT" :
+    (c.type === "false_impact" ? "FALSE IMPACT" : (c.type || "UNKNOWN").toUpperCase());
+  const typeCls = c.type === "missed_impact" ? " missed_impact" : (c.type === "false_impact" ? " false_impact" : "");
+  return el("div", { class: "memory-correction" },
+    el("div", { class: "mcorr-head" },
+      el("span", { class: "review-badge", text: "REVIEW ONLY / NOT APPLIED" }),
+      el("span", { class: "mcorr-type" + typeCls, text: typeLabel }),
+      c.asset_id ? assetChip(c.asset_id) : el("span", { class: "none", text: "NO ASSET" }),
+      c.kind ? el("span", { class: "mc-id", text: c.kind.toUpperCase() }) : null,
+      c.outcome_id ? el("span", { class: "mc-id", text: "OUTCOME " + c.outcome_id }) : null,
+      c.id ? el("span", { class: "mcorr-id", text: c.id }) : null),
+    c.suggestion ? el("div", { class: "mcorr-suggestion", text: c.suggestion }) :
+      el("div", { class: "none", text: "NO SUGGESTION" }));
+}
+function viewMemory(v){
+  v.append(memoryGuardBanner());
+  if (memoryEmpty()){
+    v.append(el("div", { class: "panel memory-panel" },
+      el("div", { class: "plabel" }, "OPERATIONAL MEMORY", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO OPERATIONAL MEMORY" }),
+        el("div", { class: "empty-sub",
+          text: "Record prediction outcomes in the memory store, then run python3 tools/memory.py snapshot and rebuild board.json with board.py. Corrections are suggestions for review only." }))));
+    return;
+  }
+  const sum = memorySummary;
+  const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  v.append(el("div", { class: "kpis memory-kpis" },
+    kpi("PREDICTIONS", String(sum.predictions), "", "recorded predictions"),
+    kpi("OUTCOMES", String(sum.outcomes), "", sum.unmatched_outcomes + " unmatched"),
+    kpi("COMPARED", String(sum.compared), "", sum.matched + " matched / " + sum.mismatched + " mismatched"),
+    kpi("MISMATCHED", String(sum.mismatched), sum.mismatched ? "crit" : "", "review suggested"),
+    kpi("CORRECTIONS", String(sum.corrections), sum.corrections ? "warn" : "", "review only"),
+    kpi("VALIDATION", sum.validation_status, "", "min sample " + sum.min_validation_sample)));
+  const compPanel = el("div", { class: "panel memory-compares" },
+    el("div", { class: "plabel" }, "PREDICTION VS OUTCOME",
+      el("span", { class: "r", text: memoryComparisons.length + " COMPARISONS" })));
+  if (!memoryComparisons.length){
+    compPanel.append(el("div", { class: "empty", text: "NO COMPARISONS RECORDED" }));
+  } else {
+    const list = el("div", { class: "memory-list" });
+    for (const c of memoryComparisons) list.append(memoryCompareCard(c));
+    compPanel.append(list);
+  }
+  v.append(compPanel);
+  const corrPanel = el("div", { class: "panel memory-corrections" },
+    el("div", { class: "plabel" }, "SUGGESTED CORRECTIONS",
+      el("span", { class: "r", text: memoryCorrections.length + " SUGGESTIONS / REVIEW ONLY" })));
+  if (!memoryCorrections.length){
+    corrPanel.append(el("div", { class: "empty", text: "NO CORRECTIONS SUGGESTED" }));
+  } else {
+    const list = el("div", { class: "memory-list" });
+    for (const c of memoryCorrections) list.append(memoryCorrectionCard(c));
+    corrPanel.append(list);
+  }
+  v.append(corrPanel);
+}
+
+/* ---------------- federation inbox ---------------- */
+function federationNotice(){
+  return el("div", { class: "federation-notice", role: "note" },
+    el("span", { class: "fn-badge", text: "INBOX ONLY" }),
+    el("span", { text: "NOTHING IS MERGED INTO EVENTS AUTOMATICALLY. OPERATOR REVIEW REQUIRED." }));
+}
+function federationStatusPanel(){
+  const st = federationStatus;
+  const empty = !st.present || (!st.local_peer && !st.local_key_id && !st.keys.length && !st.peers.length);
+  const panel = el("div", { class: "panel federation-status" },
+    el("div", { class: "plabel" }, "PEER KEYS AND STATUS",
+      el("span", { class: "r", text: "REDACTED / NO SECRETS" })));
+  if (empty){
+    panel.append(el("div", { class: "empty" },
+      el("div", { class: "empty-title", text: "NO PEER KEYS CONFIGURED" }),
+      el("div", { class: "empty-sub",
+        text: "Configure local and peer keys in config/federation/peers.json with the federation key registry, then rebuild board.json with board.py. Only key ids, fingerprints and configured flags appear here." })));
+    return panel;
+  }
+  panel.append(el("div", { class: "fed-local" },
+    el("span", { class: "fed-local-item" }, el("span", { class: "meta-lbl", text: "LOCAL PEER" }),
+      el("b", { text: st.local_peer || "NONE" })),
+    el("span", { class: "fed-local-item" }, el("span", { class: "meta-lbl", text: "LOCAL KEY ID" }),
+      el("b", { text: st.local_key_id || "NONE" })),
+    el("span", { class: "fed-local-item" }, el("span", { class: "meta-lbl", text: "KEYS" }),
+      el("b", { text: String(st.keys.length) })),
+    el("span", { class: "fed-local-item" }, el("span", { class: "meta-lbl", text: "PEERS" }),
+      el("b", { text: String(st.peers.length) }))));
+  const keyTb = el("tbody");
+  if (!st.keys.length){
+    keyTb.append(el("tr", {}, el("td", { colspan: 6 }, el("span", { class: "none", text: "NO KEYS CONFIGURED" }))));
+  } else {
+    for (const k of st.keys){
+      keyTb.append(el("tr", { class: "fed-key-row" },
+        el("td", {}, el("span", { class: "fed-key", text: k.id })),
+        el("td", {}, el("span", { class: "fed-key-status " + k.status, text: k.status.toUpperCase() })),
+        el("td", { text: k.peer || "-" }),
+        el("td", { text: fmtTimeOr(k.created_at) }),
+        el("td", {}, el("span", { class: "fed-fingerprint", text: k.fingerprint || "MISSING" })),
+        el("td", {}, el("span", { class: "fed-file " + (k.has_file ? "present" : "missing"),
+          text: k.has_file ? "PRESENT" : "MISSING" }))));
+    }
+  }
+  panel.append(el("div", { class: "fed-sub-lbl", text: "KEYS" }),
+    el("div", { class: "fed-wrap" },
+      el("table", { class: "fed-table fed-key-table" },
+        el("thead", {}, el("tr", {}, ...["KEY ID", "STATUS", "PEER", "CREATED", "FINGERPRINT", "FILE"]
+          .map((h) => el("th", {}, h)))),
+        keyTb)));
+  const peerTb = el("tbody");
+  if (!st.peers.length){
+    peerTb.append(el("tr", {}, el("td", { colspan: 5 }, el("span", { class: "none", text: "NO PEERS CONFIGURED" }))));
+  } else {
+    for (const p of st.peers){
+      peerTb.append(el("tr", { class: "fed-peer-row" },
+        el("td", {}, el("span", { class: "fed-peer-name", text: p.name })),
+        el("td", {}, el("span", { class: "fed-url", text: p.inbox_url || "-" })),
+        el("td", {}, el("span", { class: "fed-url", text: p.bundle_url || "-" })),
+        el("td", {}, el("span", { class: "fed-token " + (p.token_configured ? "configured" : "missing"),
+          text: p.token_configured ? "CONFIGURED" : "NOT CONFIGURED" })),
+        el("td", {}, ...(p.key_ids.length ? p.key_ids.map((id) => el("span", { class: "fed-key-id", text: id })) :
+          [el("span", { class: "none", text: "NONE" })]))));
+    }
+  }
+  panel.append(el("div", { class: "fed-sub-lbl", text: "PEERS" }),
+    el("div", { class: "fed-wrap" },
+      el("table", { class: "fed-table fed-peer-table" },
+        el("thead", {}, el("tr", {}, ...["PEER", "INBOX URL", "BUNDLE URL", "TOKEN", "KEY IDS"]
+          .map((h) => el("th", {}, h)))),
+        peerTb)));
+  return panel;
+}
+function viewFederation(v){
+  const fed = federation;
+  if (!fed.present || (fed.items.length === 0 && fed.count === 0)){
+    v.append(el("div", { class: "panel federation-panel" },
+      el("div", { class: "plabel" }, "FEDERATION INBOX", el("span", { class: "r", text: "INBOX ONLY" })),
+      federationNotice(),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO FEDERATED INBOX" }),
+        el("div", { class: "empty-sub",
+          text: "Run python3 tools/federation.py import ... to stage a peer inbox export, then rebuild board.json with board.py. Items stay inbox only and need operator review." }))));
+  } else {
+    const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
+      el("div", { class: "k", text: k }),
+      el("div", { class: "v " + (cls || ""), text: val }),
+      el("div", { class: "s", text: sub }));
+    v.append(el("div", { class: "kpis federation-kpis" },
+      kpi("INBOX ITEMS", String(fed.count), fed.count ? "warn" : "", fed.items.length + " loaded"),
+      kpi("PEERS", String(fed.peers.length), "", "federated sources")),
+      federationNotice(),
+      el("div", { class: "panel federation-peers" },
+        el("div", { class: "plabel" }, "FEDERATION PEERS", el("span", { class: "r", text: fed.peers.length + " PEERS" })),
+        el("div", { class: "fed-peers" },
+          ...(fed.peers.length ? fed.peers.map((p) => el("span", { class: "tag fed-peer", text: p })) :
+            [el("span", { class: "none", text: "NO PEERS" })]))));
+    const tb = el("tbody");
+    if (!fed.items.length){
+      tb.append(el("tr", {}, el("td", { colspan: 6 }, el("span", { class: "none", text: "NO ITEMS IN INBOX" }))));
+    } else {
+      for (const it of fed.items){
+        tb.append(el("tr", { class: "fed-row" },
+          el("td", {}, el("div", { class: "fed-peer-name", text: it.peer || "UNKNOWN" }),
+            it.id ? el("div", { class: "fed-id", text: it.id }) : null),
+          el("td", { text: fmtTimeOr(it.received_at) }),
+          el("td", { text: fmtTimeOr(it.origin_generated_at) }),
+          el("td", { text: fmtTimeOr(it.ts) }),
+          el("td", {},
+            el("span", { class: "tag", text: it.domain || "-" }), " ",
+            it.category ? el("span", { class: "tag cat-" + normCat(it.category), text: it.category }) : null),
+          el("td", {}, el("span", { class: "fed-hot" + (it.hot >= 70 ? " hot" : ""),
+            text: String(Math.round(it.hot)) }))));
+      }
+    }
+    v.append(el("div", { class: "panel federation-items" },
+      el("div", { class: "plabel" }, "FEDERATION INBOX",
+        el("span", { class: "r", text: fed.items.length + " ITEMS / REVIEW REQUIRED" })),
+      el("div", { class: "fed-wrap" },
+        el("table", { class: "fed-table" },
+          el("thead", {}, el("tr", {}, ...["PEER", "RECEIVED", "ORIGIN", "TS", "DOMAIN / CATEGORY", "HOT"]
+            .map((h) => el("th", {}, h)))),
+          tb))));
+  }
+  v.append(federationStatusPanel());
+}
+
+/* ---------------- backtest and calibration ---------------- */
+function backtestEmpty(){
+  return !backtestSummary.predictions && !backtestSummary.outcomes &&
+    !backtestSummary.compared && !backtestComparisons.length && !backtestCorrections.length;
+}
+function backtestGuardBanner(){
+  const sum = backtestSummary;
+  const unvalidated = sum.accuracy_claim !== true && calibration.accuracy_claim !== true;
+  const caveat = sum.caveat || calibration.caveat || "No validated accuracy claim. Backtests are review evidence only.";
+  return el("div", { class: "backtest-guard" + (unvalidated ? " unvalidated" : ""), role: "note" },
+    el("span", { class: "guard-badge", text: unvalidated ? "NOT A VALIDATED ACCURACY CLAIM" : "ACCURACY CLAIM FLAGGED" }),
+    el("span", { class: "guard-item", text: "VALIDATION STATUS: " + sum.validation_status }),
+    el("span", { class: "guard-item", text: "CALIBRATION STATUS: " + sum.calibration_status }),
+    el("span", { class: "guard-item", text: "MIN SAMPLE: " + sum.min_validation_sample }),
+    el("span", { class: "guard-caveat", text: caveat }));
+}
+function fmtLeadMinutes(mins){
+  return Math.max(0, Math.round(numOr(mins, 0))) + "M";
+}
+function backtestCompareCard(c){
+  const st = c.status === "match" ? "match" : (c.status === "mismatch" ? "mismatch" : "unknown");
+  const label = st === "match" ? "MATCH" : (st === "mismatch" ? "MISMATCH" : "UNKNOWN");
+  const subject = c.subject_id ? (assetById.has(c.subject_id) ? assetName(c.subject_id) : c.subject_id) : "";
+  const chipsRow = (lbl, ids, cls) => el("div", { class: "bt-row" },
+    el("span", { class: "meta-lbl", text: lbl }),
+    el("div", { class: "bt-chips" },
+      ...(ids.length ? ids.map((id) => assetChip(id, cls)) : [el("span", { class: "none", text: "NONE" })])));
+  const conf = (typeof c.confidence === "number" && isFinite(c.confidence)) ? c.confidence.toFixed(2) : "NONE";
+  const counts = c.asset_counts || { true_positive: 0, false_positive: 0, false_negative: 0 };
+  return el("div", { class: "backtest-compare " + st },
+    el("div", { class: "bt-head" },
+      el("span", { class: "bt-kind", text: (c.kind || "CONSEQUENCE").toUpperCase() }),
+      subject ? el("span", { class: "bt-subject", text: subject }) : null,
+      el("span", { class: "bt-badge " + st, text: label }),
+      el("span", { class: "bt-when", text: "OBSERVED " + fmtTimeOr(c.observed_at) }),
+      c.outcome_id ? el("span", { class: "bt-id", text: "OUTCOME " + c.outcome_id }) : null,
+      c.prediction_id ? el("span", { class: "bt-id", text: "PREDICTION " + c.prediction_id }) : null),
+    el("div", { class: "bt-meta" },
+      el("span", { class: "bt-chip", text: "LEAD " + fmtLeadMinutes(c.lead_minutes) }),
+      el("span", { class: "bt-chip", text: "RECORDED " + fmtTimeOr(c.prediction_recorded_at) }),
+      el("span", { class: "bt-chip", text: "CONFIDENCE " + conf }),
+      el("span", { class: "bt-chip", text: "TP " + counts.true_positive + " / FP " +
+        counts.false_positive + " / FN " + counts.false_negative })),
+    chipsRow("PREDICTED", c.predicted_affected, ""),
+    chipsRow("ACTUAL", c.actual_affected, ""),
+    chipsRow("MISSED", c.missed_affected, "missed"),
+    chipsRow("FALSE", c.false_affected, "false-positive"),
+    c.notes ? el("div", { class: "bt-notes", text: c.notes }) : null);
+}
+function backtestCorrectionCard(c){
+  const typeLabel = c.type === "missed_impact" ? "MISSED IMPACT" :
+    (c.type === "false_impact" ? "FALSE IMPACT" : (c.type || "UNKNOWN").toUpperCase());
+  const typeCls = c.type === "missed_impact" ? " missed_impact" : (c.type === "false_impact" ? " false_impact" : "");
+  return el("div", { class: "bt-correction" },
+    el("div", { class: "mcorr-head" },
+      el("span", { class: "review-badge", text: "REVIEW ONLY / NOT APPLIED" }),
+      el("span", { class: "mcorr-type" + typeCls, text: typeLabel }),
+      c.asset_id ? assetChip(c.asset_id) : el("span", { class: "none", text: "NO ASSET" }),
+      c.kind ? el("span", { class: "bt-id", text: c.kind.toUpperCase() }) : null,
+      c.outcome_id ? el("span", { class: "bt-id", text: "OUTCOME " + c.outcome_id }) : null,
+      c.id ? el("span", { class: "mcorr-id", text: c.id }) : null),
+    c.suggestion ? el("div", { class: "mcorr-suggestion", text: c.suggestion }) :
+      el("div", { class: "none", text: "NO SUGGESTION" }));
+}
+function calibrationPanel(){
+  const cal = calibration;
+  const panel = el("div", { class: "panel calibration-panel" },
+    el("div", { class: "plabel" }, "CONFIDENCE BINS",
+      el("span", { class: "r", text: "CALIBRATION " + cal.status.toUpperCase() })));
+  panel.append(el("div", { class: "cal-meta" },
+    el("span", { class: "bt-chip", text: "MIN BIN SAMPLE " + cal.min_bin_sample }),
+    el("span", { class: "bt-chip", text: "CONFIDENCE MISSING " + cal.confidence_missing }),
+    el("span", { class: "cal-claim", text: "ACCURACY CLAIM " + (cal.accuracy_claim ? "FLAGGED" : "FALSE") }),
+    cal.caveat ? el("span", { class: "cal-caveat", text: cal.caveat }) : null));
+  const tb = el("tbody");
+  if (!cal.bins.length){
+    tb.append(el("tr", {}, el("td", { colspan: 6 }, el("span", { class: "none", text: "NO CALIBRATION BINS" }))));
+  } else {
+    for (const b of cal.bins){
+      const enough = b.status === "observing_only" &&
+        typeof b.observed_match_fraction === "number" && isFinite(b.observed_match_fraction);
+      const fracText = enough ? "OBSERVED " + b.observed_match_fraction.toFixed(3) : "INSUFFICIENT DATA";
+      tb.append(el("tr", { class: "cal-row " + (enough ? "observing" : "insufficient") },
+        el("td", {}, el("span", { class: "cal-label", text: b.label }),
+          b.upper_inclusive ? el("span", { class: "cal-incl", text: " UPPER INCLUSIVE" }) : null),
+        el("td", { text: String(b.compared) }),
+        el("td", { text: String(b.matched) }),
+        el("td", { text: String(b.mismatched) }),
+        el("td", {}, el("span", { class: "cal-status", text: enough ? "OBSERVING ONLY" : "INSUFFICIENT DATA" })),
+        el("td", {}, el("span", { class: "cal-fraction", text: fracText }))));
+    }
+  }
+  panel.append(el("div", { class: "cal-wrap" },
+    el("table", { class: "cal-table" },
+      el("thead", {}, el("tr", {}, ...["CONFIDENCE BIN", "COMPARED", "MATCHED", "MISMATCHED", "STATUS", "OBSERVED MATCH"]
+        .map((h) => el("th", {}, h)))),
+      tb)));
+  return panel;
+}
+function viewBacktest(v){
+  v.append(backtestGuardBanner());
+  if (backtestEmpty()){
+    v.append(el("div", { class: "panel backtest-panel" },
+      el("div", { class: "plabel" }, "HISTORICAL BACKTEST", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO BACKTEST RESULTS" }),
+        el("div", { class: "empty-sub",
+          text: "Record predictions and outcomes in the memory store, then run python3 tools/backtest.py run --root . and rebuild board.json with board.py. Backtests are review evidence only." }))));
+    return;
+  }
+  const sum = backtestSummary;
+  const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  v.append(el("div", { class: "kpis backtest-kpis" },
+    kpi("PREDICTIONS", String(sum.predictions), "", sum.outcomes + " outcomes"),
+    kpi("COMPARED", String(sum.compared), "", sum.matched + " matched / " + sum.mismatched + " mismatched"),
+    kpi("MISMATCHED", String(sum.mismatched), sum.mismatched ? "warn" : "", "review suggested"),
+    kpi("SKIPPED LOOKAHEAD", String(sum.skipped_lookahead), sum.skipped_lookahead ? "warn" : "", "excluded from replay"),
+    kpi("UNMATCHED", String(sum.unmatched_outcomes), "", "outcomes without prediction"),
+    kpi("CORRECTIONS", String(sum.corrections), sum.corrections ? "warn" : "", "review only")));
+  const leads = sum.lead_minutes;
+  const leadText = (typeof leads.min === "number" && typeof leads.median === "number" && typeof leads.max === "number")
+    ? fmtLeadMinutes(leads.min) + " / " + fmtLeadMinutes(leads.median) + " / " + fmtLeadMinutes(leads.max) : "UNKNOWN";
+  v.append(el("div", { class: "panel backtest-meta" },
+    el("div", { class: "plabel" }, "BACKTEST RUN", el("span", { class: "r", text: backtestId || "NO ID" })),
+    el("div", { class: "bt-meta" },
+      el("span", { class: "bt-chip", text: "AS OF " + fmtTimeOr(sum.as_of) }),
+      el("span", { class: "bt-chip", text: "LEAD MINUTES " + leadText }),
+      el("span", { class: "bt-chip", text: "ASSET COUNTS TP " + sum.asset_counts.true_positive +
+        " / FP " + sum.asset_counts.false_positive + " / FN " + sum.asset_counts.false_negative }),
+      el("span", { class: "bt-chip", text: "VALIDATION " + sum.validation_status }),
+      el("span", { class: "bt-chip", text: "CALIBRATION " + sum.calibration_status }))));
+  const compPanel = el("div", { class: "panel backtest-compares" },
+    el("div", { class: "plabel" }, "BACKTEST COMPARISONS",
+      el("span", { class: "r", text: backtestComparisons.length + " COMPARISONS" })));
+  if (!backtestComparisons.length){
+    compPanel.append(el("div", { class: "empty", text: "NO BACKTEST COMPARISONS" }));
+  } else {
+    const list = el("div", { class: "backtest-list" });
+    for (const c of backtestComparisons) list.append(backtestCompareCard(c));
+    compPanel.append(list);
+  }
+  v.append(compPanel, calibrationPanel());
+  const corrPanel = el("div", { class: "panel backtest-corrections" },
+    el("div", { class: "plabel" }, "SUGGESTED CORRECTIONS",
+      el("span", { class: "r", text: backtestCorrections.length + " SUGGESTIONS / REVIEW ONLY" })));
+  if (!backtestCorrections.length){
+    corrPanel.append(el("div", { class: "empty", text: "NO BACKTEST CORRECTIONS" }));
+  } else {
+    const list = el("div", { class: "backtest-list" });
+    for (const c of backtestCorrections) list.append(backtestCorrectionCard(c));
+    corrPanel.append(list);
+  }
+  v.append(corrPanel);
+}
+
+/* ---------------- wall ---------------- */
+function wallScenes(){
+  const t = threatcon();
+  const pub = itemsSorted().filter((i) => !i.priv).slice(0, 3);
+  return [
+    () => el("div", { class: "scene" }, ...pub.map((i) => el("div", { class: "bigrow " + i.cat },
+      el("div", { class: "src" }, i.src, " ", fmtWhen(i.ts), " ", i.cat.toUpperCase()),
+      el("div", { class: "txt", text: i.title })))),
+    () => el("div", { class: "scene", style: "align-items:center" },
+      el("div", { style: "font-family:var(--sans);font-size:120px;font-weight:700;color:" + t.color, text: t.name }),
+      el("div", { style: "font-size:22px;color:var(--dim);letter-spacing:.2em", text: "THREATCON " + t.score.toFixed(1) + " / 10" }),
+      ...qcardRows().slice(0, 3).map((c) => { c.style.width = "min(680px, 90%)"; return c; })),
+    () => el("div", { class: "scene" }, ...feeds.map((f) => el("div", { class: "frow", style: "font-size:15px;padding:8px 0" },
+      el("span", { class: "nm", text: f.name || "" }), traceSVG(f.pulls, 300, 14),
+      el("span", { class: "age" + (isStaleFeed(f) ? " bad" : ""), text: fmtAge(f.ageMin) })))),
+    () => {
+      const days = Array.from({ length: 14 }, (_, i) => 13 - i);
+      const cnt = (d) => ["news", "vuln", "scene", "raw"].reduce((s, c) =>
+        s + ((hist[c] && typeof hist[c][d] === "number") ? hist[c][d] : 0), 0);
+      const mx = Math.max(...days.map(cnt), 1);
+      return el("div", { class: "scene", style: "flex-direction:row;align-items:flex-end;gap:18px" },
+        ...days.map((d) => el("div", { style: "flex:1;text-align:center" },
+          el("div", { style: "height:" + Math.round((cnt(d) / mx) * 300) + "px;background:var(--cyan);opacity:.75" }),
+          el("div", { style: "font-size:12px;color:var(--dim);margin-top:6px", text: d === 0 ? "T" : "-" + d }))));
+    },
+  ];
+}
+function renderWall(){
+  const w = $q("#wall"); w.textContent = "";
+  const t = threatcon();
+  const d = new Date();
+  const clock = el("span", { class: "big", text: pad(d.getHours()) + ":" + pad(d.getMinutes()) });
+  const wtop = el("div", { class: "wtop" },
+    "WATCHPOST // " + NODE,
+    el("span", { style: "font-size:12px;margin-left:20px", text: "PUBLIC SCENES ONLY - PRIVATE FIELDS STRIPPED" }),
+    el("span", { class: "tconchip", style: "color:" + t.color, text: t.name + " " + t.score.toFixed(1) }),
+    clock);
+  const segs = el("div", { class: "wsegs", "aria-hidden": "true" });
+  for (let i = 0; i < 4; i++) segs.append(el("i", { class: i === state.wallScene ? "on" : "" }));
+  w.append(wtop, wallScenes()[state.wallScene](), segs);
+  if (!WALL_ONLY) w.append(el("button", { class: "wexit", onclick: closeWall }, "ESC // EXIT WALL"));
+}
+function wallTick(){
+  state.wallLeft--;
+  if (state.wallLeft <= 0){ state.wallScene = (state.wallScene + 1) % 4; state.wallLeft = 15; renderWall(); }
+  const b = $q("#wall .wtop .big"); if (b) b.textContent = (function(d){ return pad(d.getHours()) + ":" + pad(d.getMinutes()); })(new Date());
+}
+function openWall(){ state.wallScene = 0; state.wallLeft = 15;
+  document.body.classList.add("wall");
+  if (WALL_ONLY) document.body.classList.add("wallonly");
+  renderWall();
+  clearInterval(state.wallTimer); state.wallTimer = setInterval(wallTick, 1000); }
+function closeWall(){ if (WALL_ONLY) return; document.body.classList.remove("wall"); clearInterval(state.wallTimer); state.wallTimer = null; }
+
+/* ---------------- export ---------------- */
+function exportJSON(){
+  if (!WP) return;
+  const blob = new Blob([JSON.stringify({ node: NODE, build: BUILD, exported: new Date().toISOString(),
+    items: items.filter((i) => !i.priv) }, null, 2)], { type: "application/json" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: "watchpost-export.json" });
+  document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(a.href);
+}
+
+/* ---------------- nav + boot ---------------- */
+const VIEWS = [
+  ["ops", "OPS DECK", "M3 12h4l3-8 4 16 3-8h4"],
+  ["map", "SITUATION", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20"],
+  ["timeline", "CHRONOLOGY", "M4 6h16M4 12h10M4 18h16"],
+  ["trends", "TRENDS", "M3 17l5-6 4 3 6-8M18 6h3v3"],
+  ["actors", "ACTORS", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21a8 8 0 0 1 16 0"],
+  ["feeds", "FEEDS", "M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M4.5 19.5h.01"],
+  ["status", "STATUS", "M12 3a9 9 0 1 0 .01 0M12 8v4l3 2"],
+  ["archive", "ARCHIVE", "M3 7h18M5 7v13h14V7M9 11h6"],
+  ["assets", "ASSETS", "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"],
+  ["consequence", "CONSEQUENCE", "M3 10h4v4H3zM9 12l7-7h4M9 12l7 7h4M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
+  ["memory", "MEMORY", "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0v-1a3 3 0 0 0 0-6V7a4 4 0 0 0-4-4M8 8h8M8 12h8M8 16h8"],
+  ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
+  ["federation", "FEDERATION", "M12 3v6M12 15v6M3 12h6M15 12h6M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"],
+];
+function buildNav(){
+  const n = $q("#nav"); n.textContent = "";
+  const downCount = serviceStats().down;
+  VIEWS.forEach(([id, label, d], i) => {
+    let badge = null;
+    if (id === "status" && downCount) badge = el("span", { class: "badge crit", text: downCount + " DOWN" });
+    if (id === "feeds" && staleFeeds().length) badge = el("span", { class: "badge warn", text: staleFeeds().length + " STALE" });
+    if (id === "assets" && correlations.length) badge = el("span", { class: "badge warn", text: correlations.length + " CORR" });
+    if (id === "consequence" && incidentSummary.count){
+      const critInc = incidents.some((i) => i.critical_impacted > 0);
+      badge = el("span", { class: "badge " + (critInc ? "crit" : "warn"), text: incidentSummary.count + " INC" });
+    } else if (id === "consequence" && attackPaths.length) badge = el("span", { class: "badge warn", text: attackPaths.length + " PATH" });
+    if (id === "memory"){
+      const corrCount = memoryCorrections.length || memorySummary.corrections;
+      if (memorySummary.mismatched) badge = el("span", { class: "badge warn", text: memorySummary.mismatched + " MISMATCH" });
+      else if (corrCount) badge = el("span", { class: "badge warn", text: corrCount + " CORR" });
+    }
+    if (id === "backtest"){
+      if (backtestSummary.mismatched) badge = el("span", { class: "badge warn", text: backtestSummary.mismatched + " MISMATCH" });
+      else if (backtestSummary.skipped_lookahead) badge = el("span", { class: "badge warn", text: backtestSummary.skipped_lookahead + " SKIP" });
+      else if (backtestComparisons.length) badge = el("span", { class: "badge warn", text: backtestComparisons.length + " CMP" });
+    }
+    const b = el("button", { "data-v": id, title: label }, el("span", { class: "num" }, pad(i + 1)), svgI(d),
+      el("span", { class: "lbl", text: label }), badge);
+    b.addEventListener("click", () => { location.hash = "#/" + id; route(); });
+    n.append(b);
+  });
+  const wb = el("button", { "data-v": "wall", title: "Wall mode" }, el("span", { class: "num" }, "W"),
+    svgI("M4 5h16v11H4zM9 20h6M12 16v4"), el("span", { class: "lbl", text: "WALL" }));
+  wb.addEventListener("click", () => { location.hash = "#/wall"; route(); });
+  n.append(wb);
+  const rf = $q("#railfoot"); rf.textContent = "";
+  rf.append(el("span", { class: staleFeeds().length ? "dn" : "up", text: "COLLECTOR " + (staleFeeds().length ? "WARN" : "ONLINE") }),
+    el("span", { text: "BUILD #" + BUILD }),
+    el("span", { text: "NODE " + NODE }));
+}
+function buildTop(){
+  const r = $q("#readout"); r.textContent = "";
+  const ring = el("svg", { id: "buildring", viewBox: "0 0 24 24" },
+    el("circle", { class: "bg", cx: 12, cy: 12, r: 9.5 }),
+    el("circle", { class: "fg", id: "ringfg", cx: 12, cy: 12, r: 9.5, transform: "rotate(-90 12 12)",
+      "stroke-dasharray": (2 * Math.PI * 9.5).toFixed(2), "stroke-dashoffset": 0 }));
+  r.append(
+    el("div", { class: "rd" }, el("span", { class: "led", id: "rd-led" }), el("b", { text: "NEXT BUILD" }), el("b", { id: "rd-next", text: "15:00" })),
+    ring,
+    el("div", { class: "rd" }, el("b", { text: String(items.length) }), "ITEMS"),
+    el("div", { class: "rd" }, el("b", { text: "14:51" })),
+    el("b", { id: "rd-clock", text: "--:--:--", title: "click to toggle relative age", onclick(){ state.rel = !state.rel; render(); } }),
+    el("button", { class: "chip", id: "themebtn", title: "cycle theme", onclick: cycleTheme, text: "THEME" }),
+    el("span", { class: "demochip", text: WP ? "LIVE" : "NO DATA" }));
+  const top = $q("#topbar");
+  const crumbs = el("div", { id: "crumbs" }, "// ", el("b", { id: "crumb-view", text: "OPS DECK" }));
+  const search = el("div", { id: "search" }, svgI("M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M21 21l-5-5"),
+    el("input", { id: "q", type: "text", placeholder: "FILTER ITEMS", "aria-label": "Filter items" }));
+  search.querySelector("input").addEventListener("input", (e) => { state.q = e.target.value.trim(); render(); });
+  const locchip = el("button", { id: "locchip", title: "cycle monitored location",
+    onclick(){ state.locIdx = (state.locIdx + 1) % (locations.length + 1); render(); } });
+  top.append(crumbs, search, tconChip(), locchip, r);
+  updateLocChip();
+}
+function updateLocChip(){
+  const c = $q("#locchip"); if (!c) return;
+  c.textContent = "";
+  c.append(document.createTextNode("LOC "), el("b", { text: loc() ? loc().id : "ALL" }));
+}
+const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", trends: "TRENDS", actors: "ACTORS",
+  feeds: "FEED REGISTRY", status: "STATUS", archive: "ARCHIVE", assets: "ASSET GRAPH",
+  consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
+  federation: "FEDERATION INBOX", wall: "WALL" };
+function route(){
+  const id = (location.hash.replace(/^#\//, "") || "ops").split("?")[0];
+  if (id === "wall"){ openWall(); location.hash = "#/wall"; document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === "wall")); return; }
+  if (document.body.classList.contains("wall")) closeWall();
+  const known = VIEWS.some((x) => x[0] === id);
+  state.view = known ? id : "ops";
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === state.view));
+  $q("#crumb-view").textContent = CRUMB[state.view];
+  $q("#search").style.visibility = ["timeline", "archive", "map"].includes(state.view) ? "visible" : "hidden";
+  render();
+}
+function render(){
+  const v = $q("#view"); v.textContent = "";
+  if (!WP){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "NO PAYLOAD"),
+      el("div", { class: "empty", text: "NO DATA // PAYLOAD MISSING" }),
+      el("div", { class: "empty", text: "Generate this page with board.py so it carries board or wall data." })));
+    v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
+    return;
+  }
+  ({ ops: viewOps, map: viewMap, timeline: viewTimeline, trends: viewTrends, actors: viewActors,
+    feeds: viewFeeds, status: viewStatus, archive: viewArchive, assets: viewAssets,
+    consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
+    federation: viewFederation }[state.view] || viewOps)(v);
+  v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
+  updateLocChip();
+}
+function tickClock(){
+  const c = $q("#rd-clock"); if (!c) return;
+  const d = new Date();
+  c.textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  state.buildLeft--;
+  if (state.buildLeft <= 0){ state.buildLeft = 900; const l = $q("#rd-led"); if (l){ l.classList.add("warn"); setTimeout(() => l.classList.remove("warn"), 1500); } }
+  const mm = Math.floor(state.buildLeft / 60), ss = state.buildLeft % 60;
+  const nx = $q("#rd-next"); if (nx) nx.textContent = mm + ":" + pad(ss);
+  const rf = $q("#ringfg"); if (rf) rf.setAttribute("stroke-dashoffset", String((2 * Math.PI * 9.5) * (1 - state.buildLeft / 900)));
+}
+document.addEventListener("keydown", (e) => {
+  if (WALL_ONLY) return;
+  if (e.key === "Escape"){ const b = $q("#boot"); if (b && !b.classList.contains("gone")){ killBoot(); return; }
+    if (document.body.classList.contains("wall")) closeWall(); return; }
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "/"){ e.preventDefault(); const q = $q("#q"); if (q) q.focus(); return; }
+  if (e.key.toLowerCase() === "w"){ location.hash = "#/wall"; route(); return; }
+  const i = parseInt(e.key, 10);
+  if (i >= 1 && i <= VIEWS.length){ location.hash = "#/" + VIEWS[i - 1][0]; route(); }
+});
+
+/* ---------------- boot ---------------- */
+const BOOT_LINES = ["watchpost // post-01", "link ....... local", "collectors . 6 ok", "payload ..... board.json", "render ...... ok"];
+function killBoot(){ const b = $q("#boot"); if (!b) return; b.classList.add("gone"); setTimeout(() => b.remove(), 600); }
+function runBoot(){
+  const b = $q("#boot"); if (!b) return;
+  b.addEventListener("click", killBoot);
+  const cur = el("span", { class: "cur" });
+  let i = 0;
+  const step = setInterval(() => {
+    if (i >= BOOT_LINES.length){ clearInterval(step); setTimeout(killBoot, 450); return; }
+    i++;
+    b.textContent = "";
+    for (const k of BOOT_LINES.slice(0, i)){
+      const s = el("span", { text: k.slice(0, k.length - 2) });
+      s.append(el("span", { class: "ok", text: k.slice(-2) }));
+      b.append(s);
+    }
+    b.append(cur);
+  }, 260);
+}
+function initTheme(){
+  const urlTheme = (location.search.match(/theme=(\w+)/) || [])[1];
+  let saved = null;
+  try { saved = localStorage.getItem("wp-theme"); } catch (e) {}
+  applyTheme(THEMES.includes(urlTheme) ? urlTheme : (THEMES.includes(saved) ? saved : "deck"));
+}
+if (WALL_ONLY){
+  initTheme();
+  const boot = $q("#boot"); if (boot) boot.remove();
+  document.body.classList.add("wall", "wallonly");
+  if (WP) openWall();
+  else {
+    render();
+    const w = $q("#wall"); w.textContent = "";
+    w.append(el("div", { class: "scene" }, el("div", { class: "empty", text: "NO DATA // PAYLOAD MISSING" })));
+  }
+} else {
+  buildNav(); buildTop(); route();
+  initTheme();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || /noboot/.test(location.search)) killBoot();
+  else runBoot();
+  setInterval(tickClock, 1000); tickClock();
+}
