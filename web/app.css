@@ -303,11 +303,11 @@ svg.assetmap .anode text.asub{fill:var(--dim);font-size:8px}
 .critwrap{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
 .critmeter{display:inline-flex;gap:2px}
 .critmeter i{display:block;width:9px;height:8px;border:1px solid var(--line);background:transparent}
-.asset-card.crit-5 .critmeter i.on{background:var(--red);border-color:var(--red)}
-.asset-card.crit-4 .critmeter i.on{background:var(--amber);border-color:var(--amber)}
-.asset-card.crit-3 .critmeter i.on{background:var(--cyan);border-color:var(--cyan)}
-.asset-card.crit-2 .critmeter i.on{background:var(--green);border-color:var(--green)}
-.asset-card.crit-1 .critmeter i.on{background:var(--dim);border-color:var(--dim)}
+.critmeter.crit-5 i.on{background:var(--red);border-color:var(--red)}
+.critmeter.crit-4 i.on{background:var(--amber);border-color:var(--amber)}
+.critmeter.crit-3 i.on{background:var(--cyan);border-color:var(--cyan)}
+.critmeter.crit-2 i.on{background:var(--green);border-color:var(--green)}
+.critmeter.crit-1 i.on{background:var(--dim);border-color:var(--dim)}
 .critlabel{font-size:8.5px;color:var(--dim);letter-spacing:.08em;white-space:nowrap}
 .abtn{border:1px solid var(--line);color:var(--dim);padding:1px 6px;font-size:8.5px;letter-spacing:.08em;cursor:pointer}
 .abtn:hover{border-color:var(--cyan-dim);color:var(--cyan)}

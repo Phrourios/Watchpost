@@ -12,6 +12,10 @@
 
 A self-hosted intelligence board. It reads feeds on a timer, folds them into one JSON store, and serves a single-page web UI on your own network. Python 3.11+, standard library only, no pip packages, no build step.
 
+<p align="center">
+  <img src="assets/screenshots/situation-map.png" alt="Watchpost situation map with a selected intelligence contact" width="100%">
+</p>
+
 <!-- phrourios:glance:start -->
 ## At a glance
 
@@ -37,6 +41,17 @@ WATCHPOST_CREDS=~/.config/watchpost/creds python3 server.py
 ```
 
 Open `http://127.0.0.1:8470`. Full setup, timer and kiosk notes: [INSTALL.md](INSTALL.md).
+
+## Views
+
+<p align="center">
+  <img src="assets/screenshots/asset-graph.png" alt="Watchpost asset graph showing dependencies, single points of failure and correlated assets" width="49%">
+  <img src="assets/screenshots/consequence.png" alt="Watchpost consequence view showing attack paths, target criticality and assumptions" width="49%">
+  <img src="assets/screenshots/operational-memory.png" alt="Watchpost operational memory comparing predictions with recorded outcomes" width="49%">
+  <img src="assets/screenshots/backtest.png" alt="Watchpost backtest view showing comparisons and calibration bins" width="49%">
+</p>
+
+Screenshots use the offline demo data from `tools/demo_data.py`.
 
 ## Data and functions
 
