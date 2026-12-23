@@ -1288,7 +1288,7 @@ function trunc(s, n){
 function critClass(c){ return "crit-" + clampInt(c, 1, 5, 1); }
 function critMeter(c){
   const n = clampInt(c, 1, 5, 1);
-  return el("span", { class: "critmeter", title: "criticality " + n + " of 5", "aria-label": "criticality " + n + " of 5" },
+  return el("span", { class: "critmeter crit-" + n, title: "criticality " + n + " of 5", "aria-label": "criticality " + n + " of 5" },
     ...Array.from({ length: 5 }, (_, i) => el("i", { class: i < n ? "on" : "" })));
 }
 function matchBadge(it, small){
