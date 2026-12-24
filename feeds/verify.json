@@ -1,0 +1,9 @@
+{
+  "targets": [
+    {"id": "portal-web", "host": "portal.example.invalid", "ports": [443, 80],
+     "tls": true, "http": true},
+    {"id": "db-internal", "host": "203.0.113.10", "ports": [5432],
+     "tls": false, "http": false}
+  ],
+  "thresholds": {"cert_expiry_days": 30, "probe_timeout_seconds": 2.0}
+}

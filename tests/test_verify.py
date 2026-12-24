@@ -24,8 +24,10 @@ from watchpost.verify import (
     verify_report,
     verify_run_id,
 )
+from tools import demo_data
 
 TOOLS_PATH = Path(__file__).resolve().parent.parent / "tools" / "verify.py"
+REPO = Path(__file__).resolve().parent.parent
 
 
 def write_config(root: Path, obj) -> None:
@@ -156,6 +158,15 @@ class ConfigTests(unittest.TestCase):
         config = load_verify_config(self.root)
         self.assertTrue(config["configured"])
         self.assertEqual([t["id"] for t in config["targets"]], ["db-internal", "edge-web"])
+
+    def test_committed_config_matches_generator(self):
+        committed = (REPO / "feeds" / "verify.json").read_text(encoding="utf-8")
+        self.assertEqual(committed, demo_data.SEED_VERIFY)
+        config = load_verify_config(REPO)
+        self.assertTrue(config["configured"])
+        self.assertEqual([t["id"] for t in config["targets"]],
+                         ["db-internal", "portal-web"])
+        self.assertEqual(config["thresholds"]["cert_expiry_days"], 30)
 
 
 class NormalizeTests(unittest.TestCase):

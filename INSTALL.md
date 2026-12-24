@@ -47,7 +47,7 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 | `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
 | `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, `exposure.json`, and `scenarios/*.json`, `engagements/*.json` |
 | `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py`, `verify.py`, `enrich.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -104,6 +104,49 @@ python3 board.py                                   # rebuild with the exposure r
 The board diffs the newest snapshot against the previous one and shows the
 changes and header findings in the OPSEC view. There is no risk score and no
 accuracy claim. See `docs/EXPOSURE.md`.
+
+## Local verify
+
+The verify monitor probes only the targets you declare in `feeds/verify.json`:
+TCP connect, an unverified TLS read and an HTTP header grab. Runs are
+content-addressed and stored under `data/verify/`; each run diffs against the
+previous one and reports port, certificate, header and reachability changes
+plus absolute findings. It never scans and never scores.
+
+```bash
+python3 tools/verify.py template                 # starter config on stdout
+python3 tools/verify.py status --root .          # latest report, text or --json
+python3 tools/verify.py collect --root .         # probe every declared target
+python3 tools/verify.py collect --root . --dry-run   # probe, store nothing
+python3 board.py                                 # rebuild with the verify report
+```
+
+A target with no declared ports but a working HTTP or TLS endpoint counts as
+reachable. See `docs/VERIFY.md`.
+
+## CVE and asset enrichment
+
+Enrichment caches public threat data for the CVEs already in your store and,
+behind API keys you set in the environment, looks up declared IPs and domains.
+Board builds stay offline; only these CLIs touch the network. EPSS scores and
+the Exploit-DB availability index need no key and go stale on fixed timers
+(EPSS after 7 days, the index after 30). Shodan, GreyNoise and HIBP read keys
+from `WATCHPOST_SHODAN_KEY`, `WATCHPOST_GREYNOISE_KEY` and
+`WATCHPOST_HIBP_KEY`; keys are never stored or printed and cached lookups go
+stale after 24 hours.
+
+```bash
+python3 tools/enrich.py status --root .                  # enrichment and provider status
+python3 tools/enrich.py epss --root . --bulk             # daily EPSS bulk CSV, no key
+python3 tools/enrich.py epss --root . --cve CVE-2021-44228
+python3 tools/enrich.py exploits --root .                # rebuild the Exploit-DB index
+python3 tools/enrich.py providers --root . --all-subjects
+python3 tools/enrich.py run --root .                     # bulk EPSS, index, then providers
+python3 board.py                                         # rebuild with the enrichment report
+```
+
+EPSS is a probability model, not a risk score, and the board says so. See
+`docs/ENRICH.md`.
 
 ## Query CLI
 
