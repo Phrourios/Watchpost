@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from watchpost.aggregate import parse_now  # noqa: E402
 from watchpost.consequence import assess as assess_consequences  # noqa: E402
 from watchpost.config import load_config  # noqa: E402
 from watchpost.correlate import correlate  # noqa: E402
+from watchpost.exposure import save_snapshot, snapshot_path  # noqa: E402
 from watchpost.federation import build_bundle, import_bundle  # noqa: E402
 from watchpost.inventory import load_inventory  # noqa: E402
 from watchpost.memory import snapshot_board  # noqa: E402
@@ -25,6 +27,27 @@ from watchpost.store import write_text_atomic  # noqa: E402
 
 SENTINEL = "WPSENTINEL-7f3a9c"
 ASSET_SENTINEL = "WPASSET-9c4e2b"
+
+# Demo OPSEC exposure config. Written by _seed_exposure only when missing, so
+# operator edits to feeds/exposure.json survive a demo rerun. The committed
+# feeds/exposure.json in the repo is byte-identical to this text.
+SEED_EXPOSURE = """{
+  "domains": ["portal.example.invalid", "vpn.example.invalid"],
+  "ips": ["203.0.113.10"],
+  "asns": ["AS64512"],
+  "certs": [
+    {"id": "portal-tls", "host": "portal.example.invalid", "port": 443},
+    {"id": "vpn-tls", "host": "vpn.example.invalid", "port": 443},
+    {"id": "legacy-tls", "host": "legacy.example.invalid", "port": 443}
+  ],
+  "endpoints": [
+    {"id": "portal-web", "url": "https://portal.example.invalid/"},
+    {"id": "vpn-web", "url": "https://vpn.example.invalid/"}
+  ],
+  "auto_probe": false,
+  "thresholds": {"cert_expiry_days": 30, "ct_max_entries": 200}
+}
+"""
 
 SEED_FEEDS = """# Watchpost feed registry: id, name, kind (rss|kev), url, interval_min (1-1440)
 # Blank lines and lines starting with # are ignored.
@@ -323,6 +346,125 @@ def _seed_federation(root: Path, now: datetime, normal_events: list[dict]) -> No
     import_bundle(root, bundle, received_at=_iso(now))
 
 
+def _exposure_observations(now: datetime) -> list[dict]:
+    """Two synthetic exposure snapshots: baseline one day back, current 10 min back.
+
+    Fixed timestamps relative to ``now`` keep the snapshot file deterministic:
+    the same ``now`` always produces byte-identical stored lines. No network.
+    """
+    baseline_at = _iso((now - timedelta(days=1)).replace(microsecond=0))
+    current_at = _iso((now - timedelta(minutes=10)).replace(microsecond=0))
+
+    def ts(days: float) -> str:
+        return _iso((now + timedelta(days=days)).replace(microsecond=0))
+
+    def fingerprint(host: str) -> str:
+        return "sha256:" + hashlib.sha256(("demo-" + host).encode("utf-8")).hexdigest()
+
+    def cert_row(host: str, not_before: str, not_after: str, days: int) -> dict:
+        return {"host": host, "port": 443, "fingerprint": fingerprint(host),
+                "subject": "CN=" + host, "issuer": "Demo TLS CA",
+                "not_before": not_before, "not_after": not_after,
+                "days_remaining": days, "error": None}
+
+    portal_old_cert = {"id": "demo-ct-portal-old",
+                       "common_name": "portal.example.invalid",
+                       "name_value": ["portal.example.invalid"],
+                       "issuer_name": "Demo TLS CA",
+                       "not_before": ts(-730), "not_after": ts(-365)}
+    portal_new_cert = {"id": "demo-ct-portal-new",
+                       "common_name": "portal.example.invalid",
+                       "name_value": ["portal.example.invalid"],
+                       "issuer_name": "Demo TLS CA",
+                       "not_before": current_at, "not_after": ts(365)}
+    vpn_stable_cert = {"id": "demo-ct-vpn-stable",
+                       "common_name": "vpn.example.invalid",
+                       "name_value": ["vpn.example.invalid"],
+                       "issuer_name": "Demo TLS CA",
+                       "not_before": ts(-30), "not_after": ts(335)}
+
+    portal_headers = {"server": "demo-web/0.9", "x-powered-by": "Demo/2.0",
+                      "access-control-allow-origin": "*"}
+    vpn_headers = {"strict-transport-security": "max-age=31536000; includeSubDomains"}
+
+    dns_base = {
+        "portal.example.invalid": {
+            "a": ["203.0.113.10"], "aaaa": [],
+            "ptr": {"203.0.113.10": "portal-a.example.invalid"}, "error": None},
+        "vpn.example.invalid": {
+            "a": ["198.51.100.5"], "aaaa": [],
+            "ptr": {"198.51.100.5": "vpn-gw.example.invalid"}, "error": None},
+        "203.0.113.10": {
+            "a": [], "aaaa": [],
+            "ptr": {"203.0.113.10": "gw1.example.invalid"}, "error": None},
+    }
+    tls_base = {
+        "portal-tls": cert_row("portal.example.invalid", ts(-185), ts(180), 180),
+        "vpn-tls": cert_row("vpn.example.invalid", ts(-353), ts(12), 12),
+        "legacy-tls": cert_row("legacy.example.invalid", ts(-400), ts(-2), -2),
+    }
+    http_base = {
+        "portal-web": {"url": "https://portal.example.invalid/", "status": 200,
+                       "headers": dict(portal_headers), "set_cookie_insecure": False,
+                       "error": None},
+        "vpn-web": {"url": "https://vpn.example.invalid/", "status": 200,
+                    "headers": dict(vpn_headers), "set_cookie_insecure": False,
+                    "error": None},
+    }
+
+    baseline = {
+        "observed_at": baseline_at,
+        "dns": {k: dict(v) for k, v in dns_base.items()},
+        "ct": {
+            "portal.example.invalid": {"entries": [dict(portal_old_cert)], "error": None},
+            "vpn.example.invalid": {"entries": [dict(vpn_stable_cert)], "error": None},
+        },
+        "http": {k: dict(v, headers=dict(v["headers"])) for k, v in http_base.items()},
+        "tls": {k: dict(v) for k, v in tls_base.items()},
+        "asns": {"AS64512": {"prefixes": ["198.51.100.0/24"], "error": None}},
+    }
+    current_portal_headers = dict(portal_headers, server="demo-web/1.0")
+    current = {
+        "observed_at": current_at,
+        "dns": {k: dict(v) for k, v in dns_base.items()},
+        "ct": {
+            "portal.example.invalid": {
+                "entries": [dict(portal_old_cert), dict(portal_new_cert)], "error": None},
+            "vpn.example.invalid": {"entries": [dict(vpn_stable_cert)], "error": None},
+        },
+        "http": {
+            "portal-web": {"url": "https://portal.example.invalid/", "status": 200,
+                           "headers": current_portal_headers,
+                           "set_cookie_insecure": True, "error": None},
+            "vpn-web": {"url": "https://vpn.example.invalid/", "status": 200,
+                        "headers": dict(vpn_headers), "set_cookie_insecure": False,
+                        "error": None},
+        },
+        "tls": {k: dict(v) for k, v in tls_base.items()},
+        "asns": {"AS64512": {"prefixes": ["192.0.2.0/24", "198.51.100.0/24"],
+                             "error": None}},
+    }
+    current["dns"]["portal.example.invalid"]["a"] = ["203.0.113.10", "203.0.113.11"]
+    return [baseline, current]
+
+
+def _seed_exposure(root: Path, now: datetime) -> None:
+    """Write the demo exposure config if missing and rebuild demo snapshots.
+
+    The config is only written when absent so operator edits survive. The
+    snapshot store is always rebuilt from the fixed synthetic observations,
+    so rerunning demo_data at the same --now writes identical bytes.
+    """
+    config_path = root / "feeds" / "exposure.json"
+    if not config_path.exists():
+        write_text_atomic(config_path, SEED_EXPOSURE)
+    path = snapshot_path(root)
+    if path.exists():
+        path.unlink()
+    for snapshot in _exposure_observations(now):
+        save_snapshot(root, snapshot)
+
+
 def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     root = Path(root)
     feeds_dir = root / "feeds"
@@ -495,10 +637,12 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     _seed_memory(root, now, raw_records)
     _seed_federation(root, now, normal)
     _seed_engagements(root, now)
+    _seed_exposure(root, now)
 
     return {"raw": len(rss_lines) + len(kev_lines), "health": len(rss_health) + len(kev_health) + len(check_lines),
             "sentinel": SENTINEL, "assets": len(SEED_ASSETS.splitlines()) - 1,
-            "asset_sentinel": ASSET_SENTINEL, "engagements": 1}
+            "asset_sentinel": ASSET_SENTINEL, "engagements": 1,
+            "exposure_snapshots": 2}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -681,6 +681,77 @@ body.wall #wall{display:flex;flex-direction:column}
 #sweep{position:fixed;inset:0;pointer-events:none;z-index:5;
   background:repeating-linear-gradient(0deg,transparent 0 3px,color-mix(in srgb,var(--bg) 55%,transparent) 3px 4px);opacity:.5}
 
+/* ---------- opsec exposure ---------- */
+.exposure-guard{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--cyan-dim);
+  background:color-mix(in srgb,var(--cyan) 7%,var(--panel));padding:8px 12px;margin-bottom:12px;
+  font-size:9.5px;letter-spacing:.06em}
+.exposure-guard .guard-badge{font-family:var(--sans);font-size:10px;letter-spacing:.12em;color:var(--cyan);
+  border:1px solid var(--cyan);padding:1px 7px;white-space:nowrap}
+.exposure-guard .guard-caveat{color:var(--dim);flex:1;min-width:180px;line-height:1.4}
+.exposure-kpis{grid-template-columns:repeat(6,1fr)}
+.exposure-kpis .kpi .v{font-size:20px;word-break:break-word}
+.exp-list{display:grid;gap:8px}
+.exp-target-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.exp-target-lbl{font-family:var(--sans);font-size:8.5px;letter-spacing:.14em;color:var(--dim);min-width:84px}
+.exp-none{color:var(--dimmer);font-size:9.5px;letter-spacing:.08em}
+.exp-card{border:1px solid var(--line2);background:var(--panel2);padding:8px 10px}
+.exp-card.err{border-left:2px solid var(--red)}
+.exp-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.exp-card-name{font-family:var(--sans);font-size:11px;letter-spacing:.1em;color:var(--text);word-break:break-word}
+.exp-card-stat{font-size:8.5px;color:var(--dim);letter-spacing:.08em;white-space:nowrap}
+.exp-card-url{margin-top:4px;font-size:9.5px;color:var(--dim);word-break:break-all}
+.exp-card-error{margin-top:4px;font-size:9.5px;color:var(--red);letter-spacing:.06em}
+.exp-card-meta{display:flex;gap:4px 12px;flex-wrap:wrap;margin-top:4px;font-size:9.5px;color:var(--dim);letter-spacing:.04em}
+.exp-card-changes{display:flex;gap:4px 8px;flex-wrap:wrap;margin-top:6px}
+.exp-fp{font-size:8.5px;color:var(--dimmer);word-break:break-all}
+.exp-badge{display:inline-block;border:1px solid var(--line2);padding:1px 6px;font-size:8.5px;letter-spacing:.08em;color:var(--dim);white-space:nowrap}
+.exp-badge.info{border-color:var(--cyan-dim);color:var(--cyan)}
+.exp-badge.warn{border-color:var(--amber);color:var(--amber)}
+.exp-badge.crit{border-color:var(--red);color:var(--red)}
+.exp-badge.err{border-color:var(--red);color:var(--red)}
+.exp-badge.new{border-color:var(--green);color:var(--green)}
+.exp-badge-row{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.exp-cert-status{font-family:var(--sans);font-size:9px;letter-spacing:.12em;padding:1px 7px;border:1px solid var(--line2);color:var(--dim)}
+.exp-cert-status.ok{color:var(--green);border-color:var(--green)}
+.exp-cert-status.expiring{color:var(--amber);border-color:var(--amber)}
+.exp-cert-status.expired,.exp-cert-status.error{color:var(--red);border-color:var(--red)}
+.exp-change{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border:1px solid var(--line2);
+  background:var(--panel2);padding:5px 8px;font-size:9.5px;letter-spacing:.04em}
+.exp-change.info{border-left:2px solid var(--cyan-dim)}
+.exp-change.warn{border-left:2px solid var(--amber)}
+.exp-change.crit{border-left:2px solid var(--red)}
+.exp-change-level{font-family:var(--sans);font-size:8px;letter-spacing:.12em;color:var(--dim);min-width:56px}
+.exp-change.warn .exp-change-level{color:var(--amber)}
+.exp-change.crit .exp-change-level{color:var(--red)}
+.exp-change-type{font-family:var(--sans);font-size:9px;letter-spacing:.1em;color:var(--cyan);white-space:nowrap}
+.exp-change-target{color:var(--text);word-break:break-all}
+.exp-change-detail{color:var(--dim);word-break:break-word}
+.exp-change-header{color:var(--dimmer);word-break:break-all}
+.exp-finding{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border:1px solid var(--line2);
+  background:var(--panel2);padding:5px 8px;font-size:9.5px;letter-spacing:.04em}
+.exp-finding.info{border-left:2px solid var(--cyan-dim)}
+.exp-finding.warn{border-left:2px solid var(--amber)}
+.exp-finding.crit{border-left:2px solid var(--red)}
+.exp-finding-id{font-family:var(--sans);font-size:9px;letter-spacing:.1em;color:var(--mag);white-space:nowrap}
+.exp-rec{display:flex;gap:8px;align-items:baseline;margin-top:4px;font-size:9.5px;color:var(--text);word-break:break-all}
+.exp-rec-kind{font-family:var(--sans);font-size:8px;letter-spacing:.12em;color:var(--dim);min-width:34px}
+.exp-delta{display:inline-block;border:1px solid var(--line2);padding:1px 6px;font-size:8.5px;letter-spacing:.06em;word-break:break-all}
+.exp-delta.add{border-color:var(--green);color:var(--green)}
+.exp-delta.del{border-color:var(--red);color:var(--red)}
+.exp-ct-list{display:grid;gap:6px;margin-top:6px}
+.exp-ct-entry{border:1px solid var(--line2);padding:5px 8px}
+.exp-ct-entry.new{border-left:2px solid var(--green)}
+.exp-ct-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.exp-ct-cn{font-family:var(--sans);font-size:10px;letter-spacing:.08em;color:var(--text);word-break:break-word}
+.exp-ct-meta{display:flex;gap:4px 12px;flex-wrap:wrap;margin-top:3px;font-size:9px;color:var(--dim);letter-spacing:.04em}
+.exp-hdr-wrap{overflow-x:auto;margin-top:6px}
+.exp-hdr-table{width:100%;border-collapse:collapse}
+.exp-hdr-table th{padding:3px 6px;border-bottom:1px solid var(--line2)}
+.exp-hdr-table td{padding:3px 6px;border-bottom:1px solid var(--line2);font-size:9.5px;vertical-align:top}
+.exp-hdr-name{color:var(--cyan);white-space:nowrap}
+.exp-hdr-value{color:var(--dim);word-break:break-all}
+.exp-prefixes{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+
 /* ---------- responsive ---------- */
 @media (max-width:1180px){
   .ops{grid-template-columns:1fr;grid-auto-rows:auto}
@@ -718,6 +789,7 @@ body.wall #wall{display:flex;flex-direction:column}
   .consequence-kpis{grid-template-columns:repeat(2,1fr)}
   .memory-kpis{grid-template-columns:repeat(3,1fr)}
   .backtest-kpis{grid-template-columns:repeat(2,1fr)}
+  .exposure-kpis{grid-template-columns:repeat(3,1fr)}
   .cal-caveat{min-width:0}
 }
 @media (max-width:720px){
@@ -750,4 +822,6 @@ body.wall #wall{display:flex;flex-direction:column}
   .cal-table{min-width:480px}
   .fed-key-table{min-width:520px}
   .federation-status .fed-local{gap:8px}
+  .exposure-kpis{grid-template-columns:1fr 1fr}
+  .exposure-kpis .kpi .v{font-size:18px}
 }

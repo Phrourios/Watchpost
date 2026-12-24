@@ -31,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
         f"items={summary['items']} feeds={summary['feeds']} services={summary['services']} "
         f"assets={summary['assets']} correlations={summary['correlations']} "
         f"assessments={summary['assessments']} hits={summary['hits']} hit_summary={hit_summary} "
+        f"exposure_changes={summary['exposure_changes']} "
+        f"exposure_findings={summary['exposure_findings']} "
         f"attack_paths={summary['attack_paths']} "
         f"incidents={summary['incidents']} scenarios={summary['scenarios']} "
         f"engagements={summary['engagements']} engagement_missed={summary['engagement_missed']} "

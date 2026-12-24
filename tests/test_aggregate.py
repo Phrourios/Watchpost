@@ -40,6 +40,7 @@ class TestAggregate(unittest.TestCase):
                                           "services", "actors", "locations", "hist", "assets",
                                           "asset_edges", "correlations", "asset_summary",
                                           "assessments", "consequence_summary", "hits", "hit_summary",
+                                          "exposure", "exposure_summary",
                                           "attack_paths", "attack_summary", "incidents", "incident_summary",
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
@@ -174,7 +175,8 @@ class TestAggregate(unittest.TestCase):
                         "calibration", "federation_status", "skipped_lookahead",
                         "lead_minutes", "local_peer", "local_key_id", "key_ids",
                         "engagements", "engagement_summary", "by_technique",
-                        "operations_with_missed", "coverage_fraction"):
+                        "operations_with_missed", "coverage_fraction",
+                        "exposure", "exposure_summary", "snapshot_id", "certs_expiring"):
                 self.assertNotIn(f'"{key}"', wall_text)
             for asset in board["assets"]:
                 self.assertNotIn(asset["id"], wall_text)
@@ -288,6 +290,37 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(item["title"], "Hello")
             self.assertFalse(item["priv"])
             self.assertEqual(item["src"], "SEC NEWS WIRE")
+
+    def test_exposure_report_in_board(self):
+        from watchpost.exposure import save_snapshot
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "feeds").mkdir()
+            (root / "feeds" / "feeds.txt").write_text(
+                "news\tSEC NEWS WIRE\trss\thttps://example.invalid/f.xml\t15\n", encoding="utf-8")
+            (root / "feeds" / "checks.txt").write_text(
+                "web\tweb\tHTTP\thttps://example.invalid/\t5\n", encoding="utf-8")
+            (root / "feeds" / "actors.tsv").write_text("", encoding="utf-8")
+            (root / "feeds" / "exposure.json").write_text(json.dumps({
+                "domains": ["example.invalid"], "auto_probe": False}), encoding="utf-8")
+            copy_web(root)
+            saved = save_snapshot(root, {
+                "observed_at": NOW,
+                "dns": {"example.invalid": {
+                    "a": ["203.0.113.7"], "aaaa": [], "ptr": {}, "error": None}},
+            })
+            summary = build(root, now=NOW)
+            board = json.loads((root / "data" / "board.json").read_text())
+            wall_text = (root / "data" / "wall.json").read_text()
+            self.assertTrue(board["exposure"]["configured"])
+            self.assertEqual(board["exposure"]["snapshot_id"], saved["id"])
+            self.assertEqual(board["exposure_summary"], board["exposure"]["summary"])
+            self.assertEqual(board["exposure_summary"]["domains"], 1)
+            self.assertEqual(board["exposure"]["dns"]["example.invalid"]["a"], ["203.0.113.7"])
+            self.assertEqual(summary["exposure_changes"], 0)
+            self.assertEqual(summary["exposure_findings"], 0)
+            self.assertNotIn('"exposure"', wall_text)
+            self.assertNotIn('"exposure_summary"', wall_text)
 
 
 if __name__ == "__main__":

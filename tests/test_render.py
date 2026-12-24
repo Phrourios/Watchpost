@@ -279,5 +279,49 @@ class TestHitsStatic(unittest.TestCase):
             self.assertNotIn(token, wall_block, token)
 
 
+class TestOpsecStatic(unittest.TestCase):
+    def test_opsec_view_static(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        for token in ("function normExposureChange(", "function normExposureFinding(",
+                      "function normExposureDnsRow(", "function normExposureCtEntry(",
+                      "function normExposureCtRow(", "function normExposureHttpRow(",
+                      "function normExposureTlsRow(", "function normExposureAsnRow(",
+                      "function normExposureSummary(", "function normExposure(",
+                      "WP.exposure", "WP.exposure_summary",
+                      "function viewOpsec(", '["opsec", "OPSEC"',
+                      'opsec: "OPSEC EXPOSURE"', "opsec: viewOpsec",
+                      "OBSERVED // NO RISK SCORE", "feeds/exposure.json", "tools/exposure.py",
+                      "NO OPSEC CONFIG", "NO SNAPSHOT YET",
+                      "exposureSummary.findings", "exposureSummary.certs_expired",
+                      "exposureSummary.certs_expiring",
+                      "DNS / DOMAINS", "CERTIFICATE TRANSPARENTY", "HTTP ENDPOINTS",
+                      "CERTIFICATES", "ASN PREFIXES", "CAPPED // SHOWING",
+                      "INSECURE COOKIE", "NO RISK SCORE"):
+            self.assertIn(token, js, token)
+        for token in (".exposure-guard", ".exposure-guard .guard-badge",
+                      ".exposure-guard .guard-caveat", ".exposure-kpis", ".exp-list",
+                      ".exp-target-row", ".exp-target-lbl", ".exp-none", ".exp-card",
+                      ".exp-card-head", ".exp-card-name", ".exp-card-stat", ".exp-card-url",
+                      ".exp-card-error", ".exp-card-meta", ".exp-card-changes", ".exp-badge",
+                      ".exp-badge-row", ".exp-cert-status.ok", ".exp-cert-status.expiring",
+                      ".exp-cert-status.expired", ".exp-change", ".exp-change-level",
+                      ".exp-change-type", ".exp-change-target", ".exp-change-detail",
+                      ".exp-change-header", ".exp-finding", ".exp-finding-id", ".exp-rec",
+                      ".exp-rec-kind", ".exp-delta.add", ".exp-delta.del", ".exp-ct-list",
+                      ".exp-ct-entry", ".exp-ct-top", ".exp-ct-cn", ".exp-ct-meta",
+                      ".exp-hdr-wrap", ".exp-hdr-table", ".exp-hdr-name", ".exp-hdr-value",
+                      ".exp-prefixes", ".exp-fp"):
+            self.assertIn(token, css, token)
+
+    def test_opsec_wall_boundary(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        wall_block = js.split("/* ---------------- wall ---------------- */", 1)[1].split(
+            "/* ---------------- export ---------------- */", 1)[0]
+        for token in ("exposure", "viewOpsec", "normExposure", "exposureSummary",
+                      "snapshot_id", "certs_expiring", "dns_changes"):
+            self.assertNotIn(token, wall_block, token)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,9 +27,9 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 | `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
 | `server.py` | loopback static server with basic auth, kiosk token, strict headers and the read-only query API (`docs/QUERY-API.md`) |
 | `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
-| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, and `scenarios/*.json`, `engagements/*.json` |
+| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, `exposure.json`, and `scenarios/*.json`, `engagements/*.json` |
 | `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -65,6 +65,27 @@ python3 board.py                 # rebuild correlations and impact assessments
 See `docs/INVENTORY.md` for the columns, validation rules, import modes and
 correlation and consequence assumptions. The asset inventory is operator-only:
 no asset fields enter `wall.json` or the wall page.
+
+## OPSEC exposure
+
+The exposure monitor observes your own infrastructure: DNS, certificate
+transparency entries, HTTP response headers, TLS certificates and announced
+ASN prefixes. The config lives in `feeds/exposure.json` and lists authorized
+or owned targets only. Collecting is the only step that touches the network;
+`board.py` analyzes stored snapshots.
+
+```bash
+python3 tools/exposure.py template                 # starter config on stdout
+python3 tools/exposure.py status --root .          # latest report, text or --json
+python3 tools/exposure.py collect --root .         # fetch and store a snapshot
+python3 tools/exposure.py collect --root . --dry-run   # fetch, store nothing
+python3 tools/exposure.py import --root . --file snapshot.json  # air-gapped import
+python3 board.py                                   # rebuild with the exposure report
+```
+
+The board diffs the newest snapshot against the previous one and shows the
+changes and header findings in the OPSEC view. There is no risk score and no
+accuracy claim. See `docs/EXPOSURE.md`.
 
 ## Query CLI
 
