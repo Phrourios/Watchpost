@@ -39,8 +39,8 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(set(board), {"schema", "generated_at", "node", "build", "items", "feeds",
                                           "services", "actors", "locations", "hist", "assets",
                                           "asset_edges", "correlations", "asset_summary",
-                                          "assessments", "consequence_summary", "attack_paths",
-                                          "attack_summary", "incidents", "incident_summary",
+                                          "assessments", "consequence_summary", "hits", "hit_summary",
+                                          "attack_paths", "attack_summary", "incidents", "incident_summary",
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
                                           "backtest_summary", "calibration", "federation_status"})
@@ -59,6 +59,31 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(board["asset_summary"]["total"], len(board["assets"]))
             self.assertEqual(board["asset_summary"]["correlations"], len(board["correlations"]))
             self.assertTrue(any(i["matched_assets"] for i in board["items"]))
+            # Hits payload: every hit has matches and a blast radius, and the
+            # summary counts agree with the rows.
+            self.assertEqual(summary["hits"], len(board["hits"]))
+            self.assertEqual(board["hit_summary"]["total"], len(board["hits"]))
+            self.assertTrue(board["hits"])
+            correlated_event_ids = {
+                row["event_id"] for row in board["correlations"]
+            }
+            for hit in board["hits"]:
+                self.assertTrue(hit["matches"])
+                self.assertEqual(hit["matched_count"], len(hit["matches"]))
+                self.assertIn(hit["id"], correlated_event_ids)
+                blast = hit["blast_radius"]
+                self.assertGreaterEqual(blast["affected_count"], hit["matched_count"])
+                impacted_ids = {row["asset_id"] for row in blast["impacted"]}
+                matched_ids = {row["asset_id"] for row in hit["matches"]}
+                self.assertFalse(impacted_ids & matched_ids)
+            asset_by_id = {row["id"]: row for row in board["assets"]}
+            for row in board["assets"]:
+                self.assertIn("packages", row)
+                self.assertIn("cpes", row)
+                self.assertIn("asns", row)
+            self.assertIn("openssh-server", asset_by_id["build-01"]["packages"])
+            self.assertTrue(asset_by_id["build-01"]["cpes"])
+            self.assertEqual(asset_by_id["isp-upstream"]["asns"], ["AS64512"])
             for item in board["items"]:
                 self.assertEqual(item["classification"], "OBSERVED")
                 self.assertIsInstance(item["matched_assets"], list)

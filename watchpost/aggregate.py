@@ -16,6 +16,7 @@ from .config import Config, load_config
 from .correlate import correlate
 from .federation import inbox_report as federation_inbox_report
 from .federation_keys import status_report as federation_status_report
+from .hits import build_hits
 from .incidents import compound_incidents
 from .incidents import summary as incident_summary
 from .inventory import load_inventory
@@ -419,6 +420,9 @@ def _assets_payload(inventory, correlations: list[dict]) -> tuple[list[dict], li
             "owner": asset.owner,
             "location": asset.location,
             "software": list(asset.software),
+            "packages": list(getattr(asset, "packages", ()) or ()),
+            "cpes": list(getattr(asset, "cpes", ()) or ()),
+            "asns": list(getattr(asset, "asns", ()) or ()),
             "indicators": list(asset.indicators),
             "tags": list(asset.tags),
             "cves": list(asset.cves),
@@ -532,6 +536,9 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
     inventory = load_inventory(root)
     correlations = correlate(inventory, events)
     assessments = assess_consequences(inventory, events, correlations)
+    hits_payload, hit_summary_payload = build_hits(
+        events, correlations, assessments, inventory
+    )
     matched_by_event: dict[str, list[str]] = {}
     for corr in correlations:
         matched_by_event.setdefault(corr["event_id"], []).append(corr["asset_id"])
@@ -596,6 +603,8 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "asset_summary": asset_summary,
         "assessments": assessments,
         "consequence_summary": consequence_summary(assessments),
+        "hits": hits_payload,
+        "hit_summary": hit_summary_payload,
         "attack_paths": attack_path_rows,
         "attack_summary": attack_summary_payload,
         "incidents": incidents_payload,
@@ -641,6 +650,8 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "assets": len(board["assets"]),
         "correlations": len(board["correlations"]),
         "assessments": len(board["assessments"]),
+        "hits": len(board["hits"]),
+        "hit_summary": board["hit_summary"],
         "attack_paths": len(board["attack_paths"]),
         "incidents": len(board["incidents"]),
         "scenarios": len(board["scenarios"]),

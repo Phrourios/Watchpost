@@ -57,19 +57,19 @@ home\tOPS-DENVER\t39.73\t-104.98
 relay\tNODE-EU\t50.11\t8.68
 """
 
-SEED_ASSETS = """id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
-acme-isp,Acme Transit ISP,vendor,5,Vendor Management,WAN,,https://acme-isp.example.invalid,isp|vendor,,seed
-build-01,Build Server 01,server,4,Platform Engineering,HQ Rack A,Debian 12|OpenSSH 9.6,build-01.example.invalid,build|ci,,seed
-cloud-backup,Offsite Backup Bucket,cloud,3,WPASSET-9c4e2b,Cloud Region A,,https://backup.example.invalid,backup|cloud,,seed
-edge-gw-01,Edge Gateway 01,network,5,Network Operations,HQ Edge,Edge Appliance 4.2,edge-gw-01.example.invalid,edge|perimeter,CVE-2026-11002,seed
-forgejo,Forgejo Source Control,application,4,Platform Engineering,HQ Rack B,Forgejo 9.0,https://forgejo.example.invalid,scm|development,,seed
-internal-app,Internal Portal,application,4,Business Systems,HQ Rack B,Internal Portal 3.1,https://portal.example.invalid,portal|internal,,seed
-internal-db,Internal Database,service,5,Platform Engineering,HQ Rack A,PostgreSQL 16,db.example.invalid,database|core,,seed
-isp-upstream,Upstream ISP Transport,network,5,Network Operations,WAN,,isp-upstream.example.invalid,wan|isp,,seed
-mail-relay,Mail Relay,server,3,Platform Engineering,HQ Rack A,Postfix 3.9,mail-relay.example.invalid,mail|smtp,,seed
-office-fiber,Office Fiber Circuit,network,5,Network Operations,HQ Edge,,office-fiber.example.invalid,wan|fiber,,seed
-office-power,Office Power Feed,facility,5,Facilities,HQ,,office-power.example.invalid,power|facility,,seed
-vpn-hub,VPN Hub,network,5,Network Operations,HQ Edge,Ivanti Secure Workspace 22.7,vpn-hub.example.invalid,vpn|remote-access,CVE-2026-12034,seed
+SEED_ASSETS = """id,name,kind,criticality,owner,location,software,packages,cpes,indicators,tags,cves,asns,source
+acme-isp,Acme Transit ISP,vendor,5,Vendor Management,WAN,,,,https://acme-isp.example.invalid,isp|vendor,,,seed
+build-01,Build Server 01,server,4,Platform Engineering,HQ Rack A,Debian 12|OpenSSH 9.6,openssh-server|openssl,cpe:2.3:a:openssh:openssh:*:*:*:*:*:*:*:*|cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*,build-01.example.invalid,build|ci,,,seed
+cloud-backup,Offsite Backup Bucket,cloud,3,WPASSET-9c4e2b,Cloud Region A,,,,https://backup.example.invalid,backup|cloud,,,seed
+edge-gw-01,Edge Gateway 01,network,5,Network Operations,HQ Edge,Edge Appliance 4.2,,cpe:2.3:a:edge_vendor:edge_appliance:*:*:*:*:*:*:*:*,edge-gw-01.example.invalid,edge|perimeter,CVE-2026-11002,AS64512,seed
+forgejo,Forgejo Source Control,application,4,Platform Engineering,HQ Rack B,Forgejo 9.0,,,https://forgejo.example.invalid,scm|development,,,seed
+internal-app,Internal Portal,application,4,Business Systems,HQ Rack B,Internal Portal 3.1,,,https://portal.example.invalid,portal|internal,,,seed
+internal-db,Internal Database,service,5,Platform Engineering,HQ Rack A,PostgreSQL 16,postgresql|openssl,cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*|cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*,db.example.invalid,database|core,,,seed
+isp-upstream,Upstream ISP Transport,network,5,Network Operations,WAN,,,,isp-upstream.example.invalid,wan|isp,,AS64512,seed
+mail-relay,Mail Relay,server,3,Platform Engineering,HQ Rack A,Postfix 3.9,,,mail-relay.example.invalid,mail|smtp,,,seed
+office-fiber,Office Fiber Circuit,network,5,Network Operations,HQ Edge,,,,office-fiber.example.invalid,wan|fiber,,,seed
+office-power,Office Power Feed,facility,5,Facilities,HQ,,,,office-power.example.invalid,power|facility,,,seed
+vpn-hub,VPN Hub,network,5,Network Operations,HQ Edge,Ivanti Secure Workspace 22.7,ivanti-secure-workspace,cpe:2.3:a:ivanti:secure_workspace:*:*:*:*:*:*:*:*,vpn-hub.example.invalid,vpn|remote-access,CVE-2026-12034,,seed
 """
 
 SEED_DEPENDENCIES = """from,to,kind,reason,source
@@ -228,8 +228,9 @@ def _seed_memory(root: Path, now: datetime, raw_records: list[dict]) -> None:
         rows = [
             {"id": "OUT-DEMO-001", "kind": "consequence", "subject_id": "demo-fiber-cut",
              "observed_at": _iso(now - timedelta(minutes=30)),
-             "actual_affected": ["build-01", "cloud-backup", "edge-gw-01", "forgejo",
-                                 "internal-app", "internal-db", "mail-relay", "office-fiber", "vpn-hub"],
+             "actual_affected": ["acme-isp", "build-01", "cloud-backup", "edge-gw-01",
+                                 "forgejo", "internal-app", "internal-db", "isp-upstream",
+                                 "mail-relay", "office-fiber", "vpn-hub"],
              "notes": "Demo outcome: CI builds also stalled while replication recovered over the WAN."},
             {"id": "OUT-DEMO-002", "kind": "consequence", "subject_id": "CVE-2026-11002",
              "observed_at": _iso(now - timedelta(minutes=20)),
@@ -325,6 +326,10 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
          "Active exploitation reported. Patch or disconnect."),
         ("CVE-2026-11002", 30 * 60, "Edge Vendor", "Edge Appliance",
          "Edge appliance auth bypass", "Pre-auth bypass on the management interface."),
+        ("CVE-2026-13001", 18 * 60, "OpenSSL", "OpenSSL",
+         "OpenSSL provider memory corruption actively exploited",
+         "CISA adds CVE-2026-13001 to the KEV catalog. OpenSSL 3.0.13 is affected. "
+         "CPE cpe:2.3:a:openssl:openssl:3.0.13:*:*:*:*:*:*:*:*"),
     ):
         ts = now - timedelta(minutes=mins)
         raw_records.append(_raw_event("kev", "kev", cve, run_id, ts, {
@@ -359,8 +364,12 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
                     tags=["AQI", "ENV"], ll=[39.73, -104.98], hot=12),
         _norm_event("news", "demo-news-net", now - timedelta(minutes=95), "net", "news",
                     "BGP route leak observed on upstream transit",
-                    "Transit provider reports a short route leak affecting a regional peer.",
+                    "Transit provider reports a short route leak affecting regional peer AS64512.",
                     tags=["BGP", "TRANSIT"], hot=58),
+        _norm_event("patch", "demo-patch-3", now - timedelta(minutes=150), "cyber", "vuln",
+                    "OpenSSH chroot leak exposes build and database hosts",
+                    "Package openssh-server 9.8 leaks user existence through a faulty chroot check.",
+                    tags=["VULN", "OPENSSH"], entities=["OpenSSH"], hot=66),
         _norm_event("patch", "demo-patch-2", now - timedelta(minutes=230), "cyber", "vuln",
                     "CINDERPACK extortion crew targets CVE-2026-11002 edge appliances",
                     "Group claims access to edge appliances via CVE-2026-11002.",

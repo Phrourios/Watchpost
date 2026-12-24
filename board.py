@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -23,10 +24,14 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # keep error output free of tracebacks and secrets
         print(f"board: error: {exc}", file=sys.stderr)
         return 1
+    hit_summary = json.dumps(
+        summary["hit_summary"], sort_keys=True, separators=(",", ":")
+    )
     print(
         f"items={summary['items']} feeds={summary['feeds']} services={summary['services']} "
         f"assets={summary['assets']} correlations={summary['correlations']} "
-        f"assessments={summary['assessments']} attack_paths={summary['attack_paths']} "
+        f"assessments={summary['assessments']} hits={summary['hits']} hit_summary={hit_summary} "
+        f"attack_paths={summary['attack_paths']} "
         f"incidents={summary['incidents']} scenarios={summary['scenarios']} "
         f"memory_outcomes={summary['memory_outcomes']} federation_inbox={summary['federation_inbox']} "
         f"backtest_compared={summary['backtest_compared']} "

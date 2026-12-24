@@ -250,5 +250,34 @@ class TestRender(unittest.TestCase):
             self.assertNotIn(token, wall_block, token)
 
 
+class TestHitsStatic(unittest.TestCase):
+    def test_hits_view_static(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        for token in ("function normHitMatch(", "function normHitImpacted(",
+                      "function normHitBlast(", "function normHit(",
+                      "function normHitSummary(", "Array.isArray(WP.hits)",
+                      "WP.hit_summary", "function hitCard(", "function viewHits(",
+                      'hits: viewHits', '["hits", "HITS"', "hits: \"ASSET HITS\"",
+                      "NO HITS", "HITS", "KEV HITS", "MATCHED ASSETS",
+                      "CRITICAL AFFECTED", "MATCHED ASSETS", "BLAST RADIUS",
+                      "KEV // ", "hitSummary.kev", "hitsSorted.length", "NO HITS"):
+            self.assertIn(token, js, token)
+        for token in (".hits-kpis", ".hitslist", ".hit-card", ".hit-topline",
+                      ".hit-verdict", ".hit-blastsum", ".hit-headline", ".hit-meta",
+                      ".hit-matches", ".hit-match", ".hit-rule", ".hit-conf",
+                      ".hit-evidence", ".hit-blast", ".hit-impacted", ".hit-path",
+                      ".spof-mark"):
+            self.assertIn(token, css, token)
+
+    def test_hits_wall_boundary(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        wall_block = js.split("/* ---------------- wall ---------------- */", 1)[1].split(
+            "/* ---------------- export ---------------- */", 1)[0]
+        for token in ("hits", "hitSummary", "hitsSorted", "viewHits", "hitCard",
+                      "normHit", "hit_summary", "blast_radius", "is_kev"):
+            self.assertNotIn(token, wall_block, token)
+
+
 if __name__ == "__main__":
     unittest.main()

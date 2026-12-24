@@ -4,22 +4,36 @@ Canonical inventory files live in ``feeds/`` as UTF-8 CSV. The header must be
 the first non-blank, non-comment row. Blank lines and rows whose first cell
 starts with ``#`` are skipped, so comment rows may appear before the header.
 
-``feeds/assets.csv`` header (exact order)::
+``feeds/assets.csv`` legacy header (exact order)::
 
     id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
+
+The extended header adds three optional multi-valued columns. When they are
+present the canonical order is::
+
+    id,name,kind,criticality,owner,location,software,packages,cpes,indicators,tags,cves,asns,source
+
+Headers are parsed by column name, so legacy 11-column files load unchanged
+and extended files may list the optional columns. Duplicate columns, unknown
+columns and missing core columns are ``InventoryError``.
 
 ``feeds/dependencies.csv`` header (exact order)::
 
     from,to,kind,reason,source
 
-Multi-valued fields (``software``, ``indicators``, ``tags``, ``cves`` in assets)
-use ``|`` as the separator inside a cell. A comma is CSV syntax, not a list
-separator. Blank cells in multi-valued fields produce an empty tuple. IDs must
-match ``^[a-z0-9][a-z0-9_.-]{0,63}$``. ``criticality`` is an integer 1..5.
-``owner`` and ``location`` are at most 120 characters. Each multi-valued field
-holds at most 32 items of at most 120 characters each. CVE entries match
-``CVE-YYYY-NNNN+`` case-insensitively and are stored uppercase. ``source`` is
-at most 64 characters and defaults to ``"manual"`` when blank.
+Multi-valued fields (``software``, ``packages``, ``cpes``, ``indicators``,
+``tags``, ``cves``, ``asns`` in assets) use ``|`` as the separator inside a
+cell. A comma is CSV syntax, not a list separator. Blank cells in multi-valued
+fields produce an empty tuple. IDs must match ``^[a-z0-9][a-z0-9_.-]{0,63}$``.
+``criticality`` is an integer 1..5. ``owner`` and ``location`` are at most 120
+characters. Each multi-valued field holds at most 32 items of at most 120
+characters each. CVE entries match ``CVE-YYYY-NNNN+`` case-insensitively and
+are stored uppercase. ``packages`` holds bare package names, at most 120
+characters each. ``cpes`` entries start with the CPE 2.2 ``cpe:/`` or the CPE
+2.3 ``cpe:2.3:`` prefix (case-insensitive) and are at most 255 characters. ``
+asns`` entries are ``AS<number>`` or bare digits 1-10, normalized to the
+``AS<number>`` form. ``source`` is at most 64 characters and defaults to
+``"manual"`` when blank.
 
 Dependency kinds: ``depends_on``, ``runs_on``, ``hosted_on``, ``connects_via``,
 ``powered_by``, ``supplied_by``, ``managed_by``. Edges must reference known
@@ -75,10 +89,29 @@ ASSET_HEADER = (
     "cves",
     "source",
 )
+ASSET_HEADER_EXTENDED = (
+    "id",
+    "name",
+    "kind",
+    "criticality",
+    "owner",
+    "location",
+    "software",
+    "packages",
+    "cpes",
+    "indicators",
+    "tags",
+    "cves",
+    "asns",
+    "source",
+)
+ASSET_OPTIONAL_COLUMNS = ("packages", "cpes", "asns")
+_KNOWN_ASSET_COLUMNS = frozenset(ASSET_HEADER + ASSET_OPTIONAL_COLUMNS)
 DEPENDENCY_HEADER = ("from", "to", "kind", "reason", "source")
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 CVE_RE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$", re.IGNORECASE)
+ASN_RE = re.compile(r"^(?:AS)?([0-9]{1,10})$", re.IGNORECASE)
 _INT_RE = re.compile(r"^[0-9]+$")
 
 MAX_NAME = 120
@@ -88,6 +121,7 @@ MAX_SOURCE = 64
 MAX_REASON = 240
 MAX_MULTI_ITEMS = 32
 MAX_ITEM_LEN = 120
+MAX_CPE_LEN = 255
 
 
 class InventoryError(ValueError):
@@ -103,9 +137,12 @@ class Asset:
     owner: str = ""
     location: str = ""
     software: tuple[str, ...] = ()
+    packages: tuple[str, ...] = ()
+    cpes: tuple[str, ...] = ()
     indicators: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
     cves: tuple[str, ...] = ()
+    asns: tuple[str, ...] = ()
     source: str = "manual"
 
 
@@ -277,6 +314,31 @@ def _validate_cves(items, err) -> tuple:
     return tuple(result)
 
 
+def _validate_cpes(items, err) -> tuple:
+    if len(items) > MAX_MULTI_ITEMS:
+        raise err(f"cpes has more than {MAX_MULTI_ITEMS} items")
+    result = []
+    for item in items:
+        if len(item) > MAX_CPE_LEN:
+            raise err(f"cpes item exceeds {MAX_CPE_LEN} characters")
+        low = item.lower()
+        if not (low.startswith("cpe:/") or low.startswith("cpe:2.3:")):
+            raise err(f"invalid CPE: {item}")
+        result.append(item)
+    return tuple(result)
+
+
+def _validate_asns(items, err) -> tuple:
+    checked = _validate_multi(items, "asns", err)
+    result = []
+    for item in checked:
+        match = ASN_RE.fullmatch(item)
+        if not match:
+            raise err(f"invalid ASN: {item}")
+        result.append("AS" + match.group(1))
+    return tuple(result)
+
+
 def _parse_criticality(value, err) -> int:
     if isinstance(value, bool):
         raise err("criticality must be an integer 1..5")
@@ -305,6 +367,9 @@ def _validate_asset_values(
     cves,
     source,
     err,
+    packages=(),
+    cpes=(),
+    asns=(),
 ) -> Asset:
     if not isinstance(ident, str) or not ID_RE.fullmatch(ident):
         raise err("invalid asset id")
@@ -327,10 +392,19 @@ def _validate_asset_values(
         raise err("tags must be a list or string")
     if not isinstance(cves, (list, tuple)):
         raise err("cves must be a list or string")
+    if not isinstance(packages, (list, tuple)):
+        raise err("packages must be a list or string")
+    if not isinstance(cpes, (list, tuple)):
+        raise err("cpes must be a list or string")
+    if not isinstance(asns, (list, tuple)):
+        raise err("asns must be a list or string")
     for field_name, items in (
         ("software", software),
         ("indicators", indicators),
         ("tags", tags),
+        ("packages", packages),
+        ("cpes", cpes),
+        ("asns", asns),
     ):
         for item in items:
             if not isinstance(item, str):
@@ -350,9 +424,12 @@ def _validate_asset_values(
         owner=owner,
         location=location,
         software=_validate_multi(list(software), "software", err),
+        packages=_validate_multi(list(packages), "packages", err),
+        cpes=_validate_cpes(list(cpes), err),
         indicators=_validate_multi(list(indicators), "indicators", err),
         tags=_validate_multi(list(tags), "tags", err),
         cves=_validate_cves(list(cves), err),
+        asns=_validate_asns(list(asns), err),
         source=source,
     )
 
@@ -412,42 +489,68 @@ def _split_pipe(value: str) -> list:
     return [part.strip() for part in value.split("|") if part.strip()]
 
 
+def _asset_header_positions(header_row, filename: str, lineno: int) -> dict:
+    """Map asset column names to positions; validate the header cleanly."""
+    names = [cell.strip() for cell in header_row]
+    positions: dict[str, int] = {}
+    for pos, name in enumerate(names):
+        if name in positions:
+            raise _err(filename, lineno, f"duplicate assets header column: {name}")
+        positions[name] = pos
+    missing = [name for name in ASSET_HEADER if name not in positions]
+    if missing:
+        raise _err(
+            filename, lineno, "invalid assets header; missing " + ",".join(missing)
+        )
+    unknown = [name for name in names if name not in _KNOWN_ASSET_COLUMNS]
+    if unknown:
+        raise _err(
+            filename, lineno, f"invalid assets header; unknown column: {unknown[0]}"
+        )
+    return positions
+
+
 def _parse_assets(text: str, filename: str, default_source: str) -> dict:
     records = _iter_csv_records(text, filename)
     header = next(records, None)
     if header is None:
         return {}
     header_line, header_row = header
-    if tuple(cell.strip() for cell in header_row) != ASSET_HEADER:
-        expected = ",".join(ASSET_HEADER)
-        raise _err(filename, header_line, f"invalid assets header; expected {expected}")
+    positions = _asset_header_positions(header_row, filename, header_line)
     assets: dict[str, Asset] = {}
     for lineno, row in records:
         err = lambda message, _f=filename, _l=lineno: _err(_f, _l, message)
-        if len(row) != len(ASSET_HEADER):
+        if len(row) != len(header_row):
             raise err(
-                f"expected {len(ASSET_HEADER)} columns, got {len(row)}"
+                f"expected {len(header_row)} columns, got {len(row)}"
             )
-        ident, name, kind, crit_text, owner, location, software, indicators, tags, cves, source = (
-            cell.strip() for cell in row
-        )
+        cells = [cell.strip() for cell in row]
+
+        def col(name: str) -> str:
+            pos = positions.get(name)
+            return cells[pos] if pos is not None else ""
+
+        ident = col("id")
         if not ID_RE.fullmatch(ident):
             raise err("invalid asset id")
         if ident in assets:
             raise err(f"duplicate asset id: {ident}")
         asset = _validate_asset_values(
             ident=ident,
-            name=name,
-            kind=kind,
-            criticality=crit_text,
-            owner=owner,
-            location=location,
-            software=_split_pipe(software),
-            indicators=_split_pipe(indicators),
-            tags=_split_pipe(tags),
-            cves=_split_pipe(cves),
-            source=source or default_source,
+            name=col("name"),
+            kind=col("kind"),
+            criticality=col("criticality"),
+            owner=col("owner"),
+            location=col("location"),
+            software=_split_pipe(col("software")),
+            indicators=_split_pipe(col("indicators")),
+            tags=_split_pipe(col("tags")),
+            cves=_split_pipe(col("cves")),
+            source=col("source") or default_source,
             err=err,
+            packages=_split_pipe(col("packages")),
+            cpes=_split_pipe(col("cpes")),
+            asns=_split_pipe(col("asns")),
         )
         assets[ident] = asset
     return assets
@@ -526,6 +629,9 @@ def validate_inventory(inventory: Inventory) -> Inventory:
             tags=list(asset.tags) if isinstance(asset.tags, (list, tuple)) else asset.tags,
             cves=list(asset.cves) if isinstance(asset.cves, (list, tuple)) else asset.cves,
             source=asset.source,
+            packages=list(asset.packages) if isinstance(asset.packages, (list, tuple)) else getattr(asset, "packages", ()),
+            cpes=list(asset.cpes) if isinstance(asset.cpes, (list, tuple)) else getattr(asset, "cpes", ()),
+            asns=list(asset.asns) if isinstance(asset.asns, (list, tuple)) else getattr(asset, "asns", ()),
             err=err,
         )
         ids.add(asset_id)
@@ -596,7 +702,7 @@ def serialize_assets_csv(assets) -> str:
     values.sort(key=lambda asset: asset.id)
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(ASSET_HEADER)
+    writer.writerow(ASSET_HEADER_EXTENDED)
     for asset in values:
         writer.writerow(
             [
@@ -607,9 +713,12 @@ def serialize_assets_csv(assets) -> str:
                 asset.owner,
                 asset.location,
                 "|".join(asset.software),
+                "|".join(getattr(asset, "packages", ()) or ()),
+                "|".join(getattr(asset, "cpes", ()) or ()),
                 "|".join(asset.indicators),
                 "|".join(asset.tags),
                 "|".join(asset.cves),
+                "|".join(getattr(asset, "asns", ()) or ()),
                 asset.source,
             ]
         )
@@ -632,6 +741,8 @@ __all__ = [
     "ASSET_KINDS",
     "EDGE_KINDS",
     "ASSET_HEADER",
+    "ASSET_HEADER_EXTENDED",
+    "ASSET_OPTIONAL_COLUMNS",
     "DEPENDENCY_HEADER",
     "InventoryError",
     "Asset",

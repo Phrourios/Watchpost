@@ -15,6 +15,7 @@ from pathlib import Path
 from tools import import_inventory
 from watchpost.inventory import (
     ASSET_HEADER,
+    ASSET_HEADER_EXTENDED,
     ASSET_KINDS,
     DEPENDENCY_HEADER,
     EDGE_KINDS,
@@ -32,6 +33,7 @@ from watchpost.inventory import (
 
 REPO = Path(__file__).resolve().parent.parent
 ASSET_HEADER_LINE = ",".join(ASSET_HEADER)
+ASSET_HEADER_EXTENDED_LINE = ",".join(ASSET_HEADER_EXTENDED)
 DEPENDENCY_HEADER_LINE = ",".join(DEPENDENCY_HEADER)
 
 
@@ -60,6 +62,42 @@ def asset_row(
             indicators,
             tags,
             cves,
+            source,
+        ]
+    ) + "\n"
+
+
+def extended_asset_row(
+    ident="a",
+    name="Asset A",
+    kind="server",
+    criticality="3",
+    owner="",
+    location="",
+    software="",
+    packages="",
+    cpes="",
+    indicators="",
+    tags="",
+    cves="",
+    asns="",
+    source="manual",
+):
+    return ",".join(
+        [
+            ident,
+            name,
+            kind,
+            str(criticality),
+            owner,
+            location,
+            software,
+            packages,
+            cpes,
+            indicators,
+            tags,
+            cves,
+            asns,
             source,
         ]
     ) + "\n"
@@ -180,6 +218,145 @@ class ParseAssetsCsvTests(unittest.TestCase):
     def test_empty_assets_file_returns_empty_dict(self):
         self.assertEqual(parse_assets_csv("# only comments\n\n", "assets.csv"), {})
         self.assertEqual(parse_assets_csv("", "assets.csv"), {})
+
+
+class ExtendedAssetsCsvTests(unittest.TestCase):
+    def test_extended_header_parses_new_columns(self):
+        text = (
+            ASSET_HEADER_EXTENDED_LINE
+            + "\n"
+            + extended_asset_row(
+                ident="web-01",
+                packages="nginx|openssl",
+                cpes="cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*",
+                indicators="10.0.0.5",
+                tags="web",
+                cves="cve-2026-1234",
+                asns="as64512|64513",
+            )
+        )
+        assets = parse_assets_csv(text)
+        self.assertEqual(len(assets), 1)
+        asset = assets["web-01"]
+        self.assertEqual(asset.packages, ("nginx", "openssl"))
+        self.assertEqual(asset.cpes, ("cpe:2.3:a:nginx:nginx:*:*:*:*:*:*:*:*",))
+        self.assertEqual(asset.asns, ("AS64512", "AS64513"))
+        self.assertEqual(asset.cves, ("CVE-2026-1234",))
+
+    def test_legacy_header_leaves_new_columns_empty(self):
+        text = ASSET_HEADER_LINE + "\n" + asset_row(ident="old-01")
+        assets = parse_assets_csv(text)
+        asset = assets["old-01"]
+        self.assertEqual(asset.packages, ())
+        self.assertEqual(asset.cpes, ())
+        self.assertEqual(asset.asns, ())
+
+    def test_optional_columns_may_be_reordered(self):
+        header = "id,name,kind,criticality,asns,source,cpes,packages,owner,location,software,indicators,tags,cves"
+        row = "a,Asset A,server,3,AS64512,manual,cpe:/a:x:y:1,pkg1,o,l,sw,ind,tag,CVE-2026-1234"
+        assets = parse_assets_csv(header + "\n" + row + "\n")
+        asset = assets["a"]
+        self.assertEqual(asset.asns, ("AS64512",))
+        self.assertEqual(asset.cpes, ("cpe:/a:x:y:1",))
+        self.assertEqual(asset.packages, ("pkg1",))
+
+    def test_header_validation(self):
+        bad_headers = (
+            # duplicate column
+            ASSET_HEADER_EXTENDED_LINE.replace(",tags,", ",tags,tags,"),
+            # unknown column
+            ASSET_HEADER_EXTENDED_LINE + ",extra",
+            # missing core column
+            ASSET_HEADER_EXTENDED_LINE.replace("criticality,", ""),
+        )
+        for header in bad_headers:
+            with self.subTest(header=header[:60]):
+                with self.assertRaises(InventoryError) as ctx:
+                    parse_assets_csv(header + "\n" + extended_asset_row())
+                self.assertIn("assets header", str(ctx.exception))
+
+    def test_row_width_must_match_header(self):
+        with self.assertRaises(InventoryError) as ctx:
+            parse_assets_csv(
+                ASSET_HEADER_EXTENDED_LINE + "\n" + asset_row(ident="a")
+            )
+        self.assertIn("expected 14 columns, got 11", str(ctx.exception))
+
+    def test_cpe_validation(self):
+        bad_cpes = (
+            "notacpe",
+            "cpe:2.2:a:x:y:1",
+            "cpe:/" + "a" * 252,
+            "|".join(["cpe:/a:x:y"] * 33),
+        )
+        for cpes in bad_cpes:
+            with self.subTest(cpes=cpes[:40]):
+                with self.assertRaises(InventoryError):
+                    parse_assets_csv(
+                        ASSET_HEADER_EXTENDED_LINE
+                        + "\n"
+                        + extended_asset_row(ident="a", cpes=cpes)
+                    )
+
+    def test_cpe_case_and_forms_accepted(self):
+        for cpes in ("CPE:/a:x:y:1", "cpe:2.3:a:x:y:1", "cpe:2.3:A:X:Y:1"):
+            with self.subTest(cpes=cpes):
+                assets = parse_assets_csv(
+                    ASSET_HEADER_EXTENDED_LINE
+                    + "\n"
+                    + extended_asset_row(ident="a", cpes=cpes)
+                )
+                self.assertEqual(assets["a"].cpes, (cpes,))
+
+    def test_asn_validation(self):
+        invalid = ("AS", "AS12345678901", "ASN123", "AS12a45")
+        for asns in invalid:
+            with self.subTest(asns=asns):
+                with self.assertRaises(InventoryError):
+                    parse_assets_csv(
+                        ASSET_HEADER_EXTENDED_LINE
+                        + "\n"
+                        + extended_asset_row(ident="a", asns=asns)
+                    )
+        for raw, expected in (("64512", "AS64512"), ("as64512", "AS64512"),
+                              ("AS00123", "AS00123")):
+            with self.subTest(raw=raw):
+                assets = parse_assets_csv(
+                    ASSET_HEADER_EXTENDED_LINE
+                    + "\n"
+                    + extended_asset_row(ident="a", asns=raw)
+                )
+                self.assertEqual(assets["a"].asns, (expected,))
+
+    def test_packages_validation(self):
+        with self.assertRaises(InventoryError):
+            parse_assets_csv(
+                ASSET_HEADER_EXTENDED_LINE
+                + "\n"
+                + extended_asset_row(ident="a", packages="p" * 121)
+            )
+        with self.assertRaises(InventoryError):
+            parse_assets_csv(
+                ASSET_HEADER_EXTENDED_LINE
+                + "\n"
+                + extended_asset_row(ident="a", packages="|".join(["pkg"] * 33))
+            )
+
+    def test_round_trip_keeps_new_columns(self):
+        assets = (
+            Asset(
+                "rt-01",
+                "Round Trip",
+                "server",
+                4,
+                packages=("openssl",),
+                cpes=("cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*",),
+                asns=("AS64512",),
+            ),
+        )
+        text = serialize_assets_csv(assets)
+        self.assertTrue(text.startswith(ASSET_HEADER_EXTENDED_LINE + "\n"))
+        self.assertEqual(parse_assets_csv(text), {"rt-01": assets[0]})
 
 
 class ParseDependenciesCsvTests(unittest.TestCase):
@@ -599,7 +776,9 @@ class SerializationTests(unittest.TestCase):
         )
         assets_text = serialize_assets_csv(inv.assets)
         deps_text = serialize_dependencies_csv(inv.edges)
-        self.assertTrue(assets_text.startswith(ASSET_HEADER_LINE + "\n"))
+        # The serializer always writes the canonical extended header; legacy
+        # files with the 11-column header still parse.
+        self.assertTrue(assets_text.startswith(ASSET_HEADER_EXTENDED_LINE + "\n"))
         self.assertTrue(deps_text.startswith(DEPENDENCY_HEADER_LINE + "\n"))
         parsed_assets = parse_assets_csv(assets_text)
         parsed_edges = parse_dependencies_csv(deps_text, asset_ids=set(parsed_assets))
@@ -741,7 +920,7 @@ class ImporterTests(unittest.TestCase):
             self.assertTrue(all(edge.source == "import:seed.json" for edge in inv.edges))
             assets_text = (root / "feeds" / "assets.csv").read_text(encoding="utf-8")
             deps_text = (root / "feeds" / "dependencies.csv").read_text(encoding="utf-8")
-            self.assertTrue(assets_text.startswith(ASSET_HEADER_LINE + "\n"))
+            self.assertTrue(assets_text.startswith(ASSET_HEADER_EXTENDED_LINE + "\n"))
             self.assertTrue(deps_text.startswith(DEPENDENCY_HEADER_LINE + "\n"))
 
             second = import_inventory.run_import(source_path, root=root)

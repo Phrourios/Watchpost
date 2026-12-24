@@ -107,6 +107,78 @@ function normImpact(i){
     criticality: clampInt(i.criticality, 0, 5, 0),
   };
 }
+function normHitMatch(m){
+  if (!isObj(m)) return null;
+  const assetId = strOr(m.asset_id, "");
+  if (!assetId) return null;
+  return {
+    asset_id: assetId,
+    name: strOr(m.name, ""),
+    kind: strOr(m.kind, ""),
+    criticality: clampInt(m.criticality, 0, 5, 0),
+    owner: strOr(m.owner, ""),
+    location: strOr(m.location, ""),
+    tags: strList(m.tags),
+    rule: strOr(m.rule, ""),
+    confidence: clamp01(m.confidence),
+    evidence: strOr(m.evidence, ""),
+    impact_count: clampInt(m.impact_count, 0, 9999, 0),
+  };
+}
+function normHitImpacted(row){
+  if (!isObj(row)) return null;
+  const assetId = strOr(row.asset_id, "");
+  if (!assetId) return null;
+  return {
+    asset_id: assetId,
+    depth: clampInt(row.depth, 0, 99, 0),
+    criticality: clampInt(row.criticality, 0, 5, 0),
+    path: strList(row.path),
+    via: strList(row.via),
+  };
+}
+function normHitBlast(b){
+  const raw = isObj(b) ? b : {};
+  return {
+    affected_count: clampInt(raw.affected_count, 0, 99999, 0),
+    critical_affected: clampInt(raw.critical_affected, 0, 99999, 0),
+    max_depth: clampInt(raw.max_depth, 0, 99, 0),
+    impacted: Array.isArray(raw.impacted) ? raw.impacted.map(normHitImpacted).filter(Boolean) : [],
+    spofs: strList(raw.spofs),
+  };
+}
+function normHit(h){
+  if (!isObj(h)) return null;
+  const id = strOr(h.id, "");
+  if (!id) return null;
+  return {
+    id,
+    title: strOr(h.title, ""),
+    ts: msNum(h.ts),
+    category: normCat(h.category),
+    source: strOr(h.source, ""),
+    hot: numOr(h.hot, 0),
+    tags: strList(h.tags),
+    entities: strList(h.entities),
+    matched_count: clampInt(h.matched_count, 0, 9999, 0),
+    is_kev: h.is_kev === true,
+    matches: Array.isArray(h.matches) ? h.matches.map(normHitMatch).filter(Boolean) : [],
+    blast_radius: normHitBlast(h.blast_radius),
+    headline: strOr(h.headline, ""),
+  };
+}
+function normHitSummary(s){
+  const raw = isObj(s) ? s : {};
+  return {
+    total: clampInt(raw.total, 0, 999999, 0),
+    kev: clampInt(raw.kev, 0, 999999, 0),
+    matched_assets: clampInt(raw.matched_assets, 0, 999999, 0),
+    critical_assets: clampInt(raw.critical_assets, 0, 999999, 0),
+    affected_assets: clampInt(raw.affected_assets, 0, 999999, 0),
+    top_event_id: strOr(raw.top_event_id, ""),
+    top_title: strOr(raw.top_title, ""),
+  };
+}
 function normAsset(a){
   if (!a || typeof a !== "object") return null;
   const id = strOr(a.id, "");
@@ -120,6 +192,9 @@ function normAsset(a){
     owner: strOr(a.owner, ""),
     location: strOr(a.location, ""),
     software: strList(a.software),
+    packages: strList(a.packages),
+    cpes: strList(a.cpes),
+    asns: strList(a.asns),
     indicators: strList(a.indicators),
     tags: strList(a.tags),
     cves: strList(a.cves),
@@ -629,6 +704,14 @@ const assetSummary = (() => {
 })();
 const assetById = new Map(assets.map((a) => [a.id, a]));
 const assetName = (id) => { const a = assetById.get(id); return a ? a.name : (id || "?"); };
+const hitsSorted = ((WP && Array.isArray(WP.hits) ? WP.hits : []).map(normHit).filter(Boolean))
+  .sort((a, b) =>
+    (a.is_kev === b.is_kev ? 0 : (a.is_kev ? -1 : 1)) ||
+    b.blast_radius.critical_affected - a.blast_radius.critical_affected ||
+    b.blast_radius.affected_count - a.blast_radius.affected_count ||
+    b.hot - a.hot ||
+    a.id.localeCompare(b.id));
+const hitSummary = normHitSummary(WP ? WP.hit_summary : null);
 const attackPaths = ((WP && Array.isArray(WP.attack_paths)) ? WP.attack_paths : []).map(normAttackPath).filter(Boolean);
 const attackSummary = (() => {
   const raw = (WP && isObj(WP.attack_summary)) ? WP.attack_summary : {};
@@ -1365,6 +1448,9 @@ function assetCard(a){
         state.assetSel === a.id ? "CLEAR" : "FOCUS")),
     meta.length ? el("div", { class: "asset-meta" }, ...meta) : null,
     a.software.length ? row("SOFTWARE", chips(a.software)) : null,
+    a.packages.length ? row("PACKAGES", chips(a.packages)) : null,
+    a.cpes.length ? row("CPES", chips(a.cpes)) : null,
+    a.asns.length ? row("ASNS", chips(a.asns)) : null,
     a.cves.length ? row("CVES", chips(a.cves, "cve")) : null,
     a.indicators.length ? row("INDICATORS", chips(a.indicators)) : null,
     a.tags.length ? row("TAGS", chips(a.tags)) : null,
@@ -1505,6 +1591,73 @@ function viewAssets(v){
   if (selCard && typeof selCard.scrollIntoView === "function"){
     try { selCard.scrollIntoView({ block: "center" }); } catch (e) {}
   }
+}
+
+/* ---------------- hits ---------------- */
+function hitCard(hit){
+  const matchCount = hit.matches.length;
+  const top = (hit.is_kev ? "KEV // " : "") + "MATCHES " + matchCount +
+    (matchCount === 1 ? " ASSET" : " ASSETS");
+  const meta = [];
+  if (hit.source) meta.push(el("span", {}, "SRC ", el("b", { text: hit.source })));
+  meta.push(el("span", {}, "WHEN ", el("b", { text: fmtWhen(hit.ts) })));
+  if (hit.hot) meta.push(el("span", {}, "HOT ", el("b", { text: String(hit.hot) })));
+  if (hit.category) meta.push(el("span", { class: "tag cat-" + hit.category, text: hit.category.toUpperCase() }));
+  for (const t of hit.tags.slice(0, 6)) meta.push(el("span", { class: "tag", text: t }));
+  const matchRows = hit.matches.map((m) => el("div", { class: "hit-match" },
+    assetChip(m.asset_id),
+    el("span", { class: "hit-rule", text: m.rule }),
+    el("span", { class: "hit-conf " + (m.confidence >= 0.85 ? "crit" : m.confidence >= 0.7 ? "warn" : ""),
+      text: Math.round(m.confidence * 100) + "%" }),
+    el("span", { class: "hit-evidence", text: m.evidence }),
+    m.impact_count ? el("span", { class: "hit-impact", text: "impact " + m.impact_count }) : null));
+  const blast = hit.blast_radius;
+  const impactedRows = blast.impacted.map((row) => el("div", { class: "hit-impacted" },
+    assetChip(row.asset_id),
+    el("span", { class: "hit-depth", text: "depth " + row.depth }),
+    el("span", { class: "hit-crit " + (row.criticality >= 4 ? "crit" : ""), text: "crit " + row.criticality }),
+    row.path.length ? el("span", { class: "hit-path", text: row.path.map(assetName).join(" > ") }) : null,
+    blast.spofs.indexOf(row.asset_id) >= 0 ? el("span", { class: "spof-mark", text: "SPOF" }) : null));
+  return el("div", { class: "hit-card" + (hit.is_kev ? " kev" : "") },
+    el("div", { class: "hit-topline" },
+      el("span", { class: "hit-verdict", text: top }),
+      el("span", { class: "hit-blastsum", text: "BLAST " + blast.affected_count +
+        " / CRIT " + blast.critical_affected + " / DEPTH " + blast.max_depth })),
+    el("div", { class: "hit-title" }, el("b", { text: hit.title || hit.id }),
+      " ", el("span", { class: "hit-id", text: hit.id })),
+    hit.headline ? el("div", { class: "hit-headline", text: hit.headline }) : null,
+    meta.length ? el("div", { class: "hit-meta" }, ...meta) : null,
+    el("div", { class: "hit-section" },
+      el("span", { class: "kindlabel", text: "MATCHED ASSETS" }),
+      el("div", { class: "hit-matches" }, ...matchRows)),
+    el("div", { class: "hit-section" },
+      el("span", { class: "kindlabel", text: "BLAST RADIUS" }),
+      blast.impacted.length ? el("div", { class: "hit-blast" }, ...impactedRows) :
+        el("div", { class: "hint", text: "NO ADDITIONAL IMPACT BEYOND MATCHED ASSETS" })));
+}
+function viewHits(v){
+  const kcell = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  v.append(el("div", { class: "kpis hits-kpis" },
+    kcell("HITS", String(hitsSorted.length), hitsSorted.length ? "warn" : "", "events matching assets"),
+    kcell("KEV HITS", String(hitSummary.kev), hitSummary.kev ? "crit" : "", "known exploited"),
+    kcell("MATCHED ASSETS", String(hitSummary.matched_assets), hitSummary.matched_assets ? "warn" : "", "distinct assets matched"),
+    kcell("CRITICAL AFFECTED", String(hitSummary.critical_assets), hitSummary.critical_assets ? "crit" : "", "criticality 4-5 in blast radius")));
+  if (!hitsSorted.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "HITS", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO HITS" }),
+        el("div", { class: "empty-sub", text: "No correlated events. Add feeds/assets.csv with packages, cpes and asns, then run board.py to match intel against the asset graph." }))));
+    return;
+  }
+  const cards = hitsSorted.map(hitCard);
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "INTEL MATCHES",
+      el("span", { class: "r", text: hitsSorted.length + " EVENTS / " + hitSummary.affected_assets + " AFFECTED" })),
+    el("div", { class: "pad hitslist" }, ...cards)));
 }
 
 /* ---------------- consequence ---------------- */
@@ -2293,6 +2446,7 @@ const VIEWS = [
   ["status", "STATUS", "M12 3a9 9 0 1 0 .01 0M12 8v4l3 2"],
   ["archive", "ARCHIVE", "M3 7h18M5 7v13h14V7M9 11h6"],
   ["assets", "ASSETS", "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"],
+  ["hits", "HITS", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2"],
   ["consequence", "CONSEQUENCE", "M3 10h4v4H3zM9 12l7-7h4M9 12l7 7h4M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
   ["memory", "MEMORY", "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0v-1a3 3 0 0 0 0-6V7a4 4 0 0 0-4-4M8 8h8M8 12h8M8 16h8"],
   ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
@@ -2306,6 +2460,10 @@ function buildNav(){
     if (id === "status" && downCount) badge = el("span", { class: "badge crit", text: downCount + " DOWN" });
     if (id === "feeds" && staleFeeds().length) badge = el("span", { class: "badge warn", text: staleFeeds().length + " STALE" });
     if (id === "assets" && correlations.length) badge = el("span", { class: "badge warn", text: correlations.length + " CORR" });
+    if (id === "hits"){
+      if (hitSummary.kev) badge = el("span", { class: "badge crit", text: hitSummary.kev + " KEV" });
+      else if (hitsSorted.length) badge = el("span", { class: "badge warn", text: hitsSorted.length + " HITS" });
+    }
     if (id === "consequence" && incidentSummary.count){
       const critInc = incidents.some((i) => i.critical_impacted > 0);
       badge = el("span", { class: "badge " + (critInc ? "crit" : "warn"), text: incidentSummary.count + " INC" });
@@ -2365,6 +2523,7 @@ function updateLocChip(){
 }
 const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", trends: "TRENDS", actors: "ACTORS",
   feeds: "FEED REGISTRY", status: "STATUS", archive: "ARCHIVE", assets: "ASSET GRAPH",
+  hits: "ASSET HITS",
   consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
   federation: "FEDERATION INBOX", wall: "WALL" };
 function route(){
@@ -2390,6 +2549,7 @@ function render(){
   }
   ({ ops: viewOps, map: viewMap, timeline: viewTimeline, trends: viewTrends, actors: viewActors,
     feeds: viewFeeds, status: viewStatus, archive: viewArchive, assets: viewAssets,
+    hits: viewHits,
     consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
     federation: viewFederation }[state.view] || viewOps)(v);
   v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");

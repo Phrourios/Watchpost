@@ -4,12 +4,13 @@
 Accepts either:
 
 - JSON: an object with ``assets`` and/or ``dependencies`` lists. Asset fields
-  match ``feeds/assets.csv``; multi-valued fields accept a JSON list or a
+  match ``feeds/assets.csv`` (including the optional ``packages``, ``cpes``
+  and ``asns`` columns); multi-valued fields accept a JSON list or a
   string separated by ``|`` or ``,``. Dependency fields match
   ``feeds/dependencies.csv`` (``from``/``to`` or ``from_id``/``to_id``).
-- Canonical CSV: a file whose header matches ``feeds/assets.csv`` or
-  ``feeds/dependencies.csv``. The header is detected from the first
-  non-comment row.
+- Canonical CSV: a file whose header matches the legacy or extended
+  ``feeds/assets.csv`` header or ``feeds/dependencies.csv``. The header is
+  detected from the first non-comment row.
 
 Default mode merges into ``root/feeds/assets.csv`` and
 ``root/feeds/dependencies.csv``: new IDs or edges are added, identical rows
@@ -37,6 +38,7 @@ if str(ROOT) not in sys.path:
 
 from watchpost.inventory import (  # noqa: E402
     ASSET_HEADER,
+    ASSET_HEADER_EXTENDED,
     DEPENDENCY_HEADER,
     Inventory,
     InventoryError,
@@ -136,6 +138,9 @@ def _parse_json(
                 tags=_json_multi(obj, "tags", err),
                 cves=_json_multi(obj, "cves", err),
                 source=_json_source(obj, default_source, err),
+                packages=_json_multi(obj, "packages", err),
+                cpes=_json_multi(obj, "cpes", err),
+                asns=_json_multi(obj, "asns", err),
                 err=err,
             )
             if asset.id in assets:
@@ -240,7 +245,7 @@ def _parse_input(path: Path, filename: str, default_source: str) -> tuple:
     header, line = _csv_header(text)
     if header is None:
         raise InventoryError(f"{filename}: empty input file")
-    matches_assets = header == ASSET_HEADER
+    matches_assets = header in (ASSET_HEADER, ASSET_HEADER_EXTENDED)
     matches_dependencies = header == DEPENDENCY_HEADER
     if matches_assets and matches_dependencies:
         raise InventoryError(f"{filename}:{line}: ambiguous CSV header")

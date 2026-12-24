@@ -33,6 +33,9 @@ def make_asset(asset_id="asset-1", **overrides):
         "owner": "ops",
         "location": "lab",
         "software": [],
+        "packages": [],
+        "cpes": [],
+        "asns": [],
         "indicators": [],
         "tags": [],
         "cves": [],
@@ -153,6 +156,232 @@ class IndicatorRuleTests(unittest.TestCase):
         records = correlate(make_inventory(minimal), [good])
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["rule"], "indicator_match")
+
+
+class CpeRuleTests(unittest.TestCase):
+    def test_cpe_23_match_with_wildcards(self):
+        asset = make_asset(
+            "asset-cpe",
+            cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"],
+        )
+        event = make_event(
+            "evt-1",
+            body="fix cpe:2.3:a:openssl:openssl:3.0.13:*:*:*:*:*:*:*:* now",
+        )
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cpe_match")
+        self.assertEqual(records[0]["confidence"], 0.90)
+        self.assertIn("openssl/openssl", records[0]["evidence"])
+
+    def test_cpe_22_uri_form(self):
+        asset = make_asset("asset-cpe", cpes=["cpe:/a:apache:tomcat:9.0"])
+        event = make_event("evt-1", title="Advisory for CPE cpe:/a:apache:tomcat:9.0")
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cpe_match")
+        self.assertIn("apache/tomcat", records[0]["evidence"])
+
+    def test_version_mismatch_does_not_match(self):
+        asset = make_asset(
+            "asset-cpe",
+            cpes=["cpe:2.3:a:openssl:openssl:3.0.13:*:*:*:*:*:*:*:*"],
+        )
+        event = make_event("evt-1", body="cpe:2.3:a:openssl:openssl:1.1.1:*:*:*:*:*:*:*:*")
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+    def test_wildcard_version_matches_any(self):
+        asset = make_asset(
+            "asset-cpe",
+            cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"],
+        )
+        event = make_event("evt-1", body="cpe:2.3:a:openssl:openssl:9.9.9:*:*:*:*:*:*:*:*")
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cpe_match")
+
+    def test_vendor_product_must_match(self):
+        asset = make_asset(
+            "asset-cpe",
+            cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"],
+        )
+        event = make_event("evt-1", body="cpe:2.3:a:openssl:libssl:*:*:*:*:*:*:*:*")
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+    def test_case_insensitive(self):
+        asset = make_asset(
+            "asset-cpe",
+            cpes=["CPE:2.3:A:OpenSSL:OpenSSL:*:*:*:*:*:*:*:*"],
+        )
+        event = make_event(
+            "evt-1",
+            body="CPE:2.3:A:openssl:openssl:3.0.13:*:*:*:*:*:*:*:*",
+        )
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cpe_match")
+
+    def test_plain_software_text_is_not_a_cpe_match(self):
+        asset = make_asset("asset-cpe", cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"])
+        event = make_event("evt-1", body="openssl users should upgrade")
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+
+class AsnRuleTests(unittest.TestCase):
+    def test_direct_asn_mention(self):
+        asset = make_asset("asset-asn", asns=["AS64512"])
+        event = make_event("evt-1", body="peer AS64512 leaked a prefix")
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "asn_match")
+        self.assertEqual(records[0]["confidence"], 0.85)
+        self.assertIn("AS64512", records[0]["evidence"])
+
+    def test_bare_digits_and_explicit_asn_forms(self):
+        asset = make_asset("asset-asn", asns=["64512"])
+        for title in ("ASN 64512 leaked", "asn:64512 leaked", "ASN#64512 leaked"):
+            with self.subTest(title=title):
+                event = make_event("evt-1", title=title)
+                records = correlate(make_inventory(asset), [event])
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0]["rule"], "asn_match")
+
+    def test_word_boundary(self):
+        asset = make_asset("asset-asn", asns=["AS64512"])
+        event = make_event("evt-1", body="XAS64512 and AS645123 are not it")
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+    def test_multiple_asns_are_sorted_in_evidence(self):
+        asset = make_asset("asset-asn", asns=["AS64513", "AS64512"])
+        event = make_event("evt-1", body="AS64512 and AS64513 both leaked")
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        evidence = records[0]["evidence"]
+        self.assertLess(evidence.index("AS64512"), evidence.index("AS64513"))
+
+
+class PackageRuleTests(unittest.TestCase):
+    def test_explicit_package_marker(self):
+        asset = make_asset("asset-pkg", packages=["openssl"])
+        event = make_event("evt-1", body="update package:openssl on hosts")
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "package_match")
+        self.assertEqual(records[0]["confidence"], 0.75)
+        self.assertIn('"openssl"', records[0]["evidence"])
+
+    def test_exact_token_in_tags_and_entities(self):
+        asset = make_asset("asset-pkg", packages=["openssh-server"])
+        tag_event = make_event("evt-tags", tags=["OpenSSH-Server"])
+        entity_event = make_event("evt-entities", entities=["openssh-server"])
+        records = correlate(make_inventory(asset), [tag_event, entity_event])
+        self.assertEqual(len(records), 2)
+        for record in records:
+            self.assertEqual(record["rule"], "package_match")
+
+    def test_phrase_in_title_body_with_boundaries(self):
+        asset = make_asset("asset-pkg", packages=["nginx"])
+        event = make_event(
+            "evt-1",
+            title="nginx misconfiguration",
+            body="the ngxin typo is not it",
+        )
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertIn('"nginx"', records[0]["evidence"])
+
+    def test_short_package_names_are_skipped(self):
+        asset = make_asset("asset-pkg", packages=["go"])
+        event = make_event("evt-1", body="package:go and go everywhere")
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+
+class HostTagRuleTests(unittest.TestCase):
+    def test_single_tag_gives_060(self):
+        asset = make_asset("asset-tag", tags=["bastion"])
+        event = make_event("evt-1", tags=["Bastion"])
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "host_tag_match")
+        self.assertEqual(records[0]["confidence"], 0.60)
+        self.assertIn('"bastion"', records[0]["evidence"])
+
+    def test_two_tags_give_075(self):
+        asset = make_asset("asset-tag", tags=["edge", "perimeter"])
+        event = make_event("evt-1", tags=["Edge", "Perimeter"])
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "host_tag_match")
+        self.assertEqual(records[0]["confidence"], 0.75)
+
+    def test_generic_tags_are_skipped(self):
+        asset = make_asset("asset-tag", tags=["security", "vulnerability"])
+        event = make_event("evt-1", tags=["security", "vulnerability"])
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(records, [])
+
+    def test_exact_label_only_no_substring(self):
+        # Regression: "vendor" must not match the KEV tag "Edge Vendor".
+        asset = make_asset("asset-tag", tags=["vendor"])
+        event = make_event("evt-1", tags=["Edge Vendor", "Edge Appliance", "KEV"])
+        self.assertEqual(correlate(make_inventory(asset), [event]), [])
+
+    def test_exact_label_matches_after_trim_and_casefold(self):
+        asset = make_asset("asset-tag", tags=["Edge"])
+        event = make_event("evt-1", tags=[" edge "], entities=["EDGE"])
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "host_tag_match")
+
+
+class RulePriorityTests(unittest.TestCase):
+    def test_cpe_beats_indicator_on_confidence(self):
+        asset = make_asset(
+            "asset-multi",
+            cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"],
+            indicators=["evil.example"],
+        )
+        event = make_event(
+            "evt-1",
+            title="cpe:2.3:a:openssl:openssl:3.0.13:*:*:*:*:*:*:*:*",
+            body="evil.example",
+        )
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cpe_match")
+
+    def test_package_beats_host_tag_on_tie(self):
+        asset = make_asset(
+            "asset-multi",
+            packages=["openssl"],
+            tags=["crypto", "edge"],
+        )
+        event = make_event("evt-1", body="package:openssl", tags=["Crypto", "Edge"])
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "package_match")
+        self.assertEqual(records[0]["confidence"], 0.75)
+
+    def test_one_record_per_asset_event_pair(self):
+        asset = make_asset(
+            "asset-multi",
+            cves=["CVE-2024-1234"],
+            cpes=["cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*"],
+            asns=["AS64512"],
+            indicators=["evil.example"],
+            packages=["openssl"],
+            tags=["edge"],
+        )
+        event = make_event(
+            "evt-1",
+            title="CVE-2024-1234",
+            body="cpe:2.3:a:openssl:openssl:3.0.1:* AS64512 package:openssl evil.example",
+            tags=["Edge"],
+        )
+        records = correlate(make_inventory(asset), [event])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["rule"], "cve_explicit")
+        self.assertEqual(records[0]["confidence"], 0.95)
 
 
 class KevRuleTests(unittest.TestCase):

@@ -1,4 +1,9 @@
-"""Deterministic correlation of normalized events against monitored assets."""
+"""Deterministic correlation of normalized events against monitored assets.
+
+One record per asset and event pair: the highest-confidence rule wins, ties
+break by rule priority cve_explicit > cpe_match > asn_match >
+indicator_match > package_match > kev_vendor_product > host_tag_match.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +14,19 @@ from functools import lru_cache
 
 _CVE_VALID_RE = re.compile(r"CVE-\d{4}-\d{4,}")
 _CVE_SEARCH_RE = re.compile(r"(?<!\w)CVE-\d{4}-\d{4,}(?!\w)", re.IGNORECASE)
+# CPE 2.3 formatted strings and 2.2 URI strings embedded in event text.
+_CPE_TOKEN_RE = re.compile(r"cpe:(?:2\.3:|/)[^\s\"'<>]*", re.IGNORECASE)
+_ASN_DIRECT_RE = re.compile(
+    r"(?<![A-Za-z0-9])AS([0-9]{1,10})(?![A-Za-z0-9])", re.IGNORECASE
+)
+_ASN_EXPLICIT_RE = re.compile(
+    r"(?<![A-Za-z0-9])ASN[\s,:]*#?([0-9]{1,10})(?![A-Za-z0-9])", re.IGNORECASE
+)
+_ASN_NORMALIZE_RE = re.compile(r"^(?:AS)?([0-9]{1,10})$", re.IGNORECASE)
+_PACKAGE_MARKER_RE = re.compile(
+    r"(?i)\b(?:package|pkg):([A-Za-z0-9][A-Za-z0-9_.-]{0,119})"
+)
+_CPE_WILDCARDS = frozenset({"", "*", "-", "na", "n/a", "not applicable"})
 
 _GENERIC_TAGS = frozenset(
     {
@@ -144,6 +162,9 @@ def _prepare_asset(asset):
         return None
     name = _clean_field(_asset_get(asset, "name", ""))
     software = _string_list(_asset_get(asset, "software", None))
+    packages = _string_list(_asset_get(asset, "packages", None))
+    cpes = _string_list(_asset_get(asset, "cpes", None))
+    asns = _string_list(_asset_get(asset, "asns", None))
     tags = _string_list(_asset_get(asset, "tags", None))
     indicators = _string_list(_asset_get(asset, "indicators", None))
     cves = _string_list(_asset_get(asset, "cves", None))
@@ -151,6 +172,9 @@ def _prepare_asset(asset):
         "id": asset_id,
         "name": name,
         "software": software,
+        "packages": packages,
+        "cpes": cpes,
+        "asns": asns,
         "tags": tags,
         "indicators": indicators,
         "cves": cves,
@@ -179,12 +203,14 @@ def _prepare_event(event):
     return {
         "id": event_id,
         "title": title,
+        "body": body,
         "ts": _clean_field(event.get("ts")),
         "hot": _hot_value(event.get("hot")),
         "category": _clean_field(event.get("category")),
         "source": _clean_field(event.get("source")),
         "domain": _clean_field(event.get("domain")),
         "tags": tags,
+        "entities": entities,
         "texts": [title, body] + tags + entities,
     }
 
@@ -228,6 +254,183 @@ def _rule_indicator(asset_indicators, event_texts_lower):
         return None
     quoted = ", ".join(f'"{_plain_evidence(item)}"' for item in matched)
     return 0.80, _plain_evidence(f"Matched indicator {quoted}")
+
+
+def _cpe_component(value):
+    value = value.strip()
+    if value in _CPE_WILDCARDS:
+        return None
+    return value
+
+
+def _parse_cpe(token):
+    """Parse one CPE token into (vendor, product, version), lowercase.
+
+    Accepts CPE 2.3 formatted strings and CPE 2.2 URI strings. Wildcard
+    components (empty, ``*`` or ``-``) become None. Returns None when the
+    token carries no usable vendor or product.
+    """
+    text = token.strip().lower().replace("\\:", "\x00")
+    parts = text.split(":")
+    if text.startswith("cpe:2.3:"):
+        if len(parts) < 5:
+            return None
+        vendor, product = parts[3], parts[4]
+        version = parts[5] if len(parts) > 5 else ""
+    elif text.startswith("cpe:/"):
+        if len(parts) < 4:
+            return None
+        if parts[1].startswith("/"):
+            vendor, product = parts[2], parts[3]
+            version = parts[4] if len(parts) > 4 else ""
+        else:
+            vendor, product = parts[1], parts[2]
+            version = parts[3] if len(parts) > 3 else ""
+    else:
+        return None
+    vendor = _cpe_component(vendor.replace("\x00", ":"))
+    product = _cpe_component(product.replace("\x00", ":"))
+    version = _cpe_component(version.replace("\x00", ":"))
+    if not vendor or not product:
+        return None
+    return vendor, product, version
+
+
+def _cpe_matches(asset_cpe, event_cpe) -> bool:
+    """Compare vendor and product; versions must agree when both are concrete."""
+    a_vendor, a_product, a_version = asset_cpe
+    e_vendor, e_product, e_version = event_cpe
+    if a_vendor != e_vendor or a_product != e_product:
+        return False
+    if a_version is not None and e_version is not None and a_version != e_version:
+        return False
+    return True
+
+
+def _rule_cpe(asset_cpes, event_texts):
+    asset_parsed = []
+    for raw in asset_cpes:
+        parsed = _parse_cpe(raw)
+        if parsed is not None:
+            asset_parsed.append(parsed)
+    if not asset_parsed:
+        return None
+    event_parsed = set()
+    for text in event_texts:
+        for match in _CPE_TOKEN_RE.finditer(text):
+            parsed = _parse_cpe(match.group(0).rstrip(".,;)]}>"))
+            if parsed is not None:
+                event_parsed.add(parsed)
+    if not event_parsed:
+        return None
+    matched = set()
+    for asset_cpe in asset_parsed:
+        for event_cpe in event_parsed:
+            if _cpe_matches(asset_cpe, event_cpe):
+                matched.add((asset_cpe[0], asset_cpe[1]))
+                break
+    if not matched:
+        return None
+    listed = sorted(matched)
+    if len(listed) == 1:
+        evidence = f"Matched CPE vendor/product \"{listed[0][0]}/{listed[0][1]}\""
+    else:
+        pairs = ", ".join(f'"{vendor}/{product}"' for vendor, product in listed)
+        evidence = f"Matched CPE vendor/products {pairs}"
+    return 0.90, _plain_evidence(evidence)
+
+
+def _normalize_asn(value):
+    text = str(value).strip().upper()
+    match = _ASN_NORMALIZE_RE.fullmatch(text)
+    if not match:
+        return None
+    return "AS" + match.group(1)
+
+
+def _rule_asn(asset_asns, event_texts):
+    wanted = set()
+    for raw in asset_asns:
+        normalized = _normalize_asn(raw)
+        if normalized:
+            wanted.add(normalized)
+    if not wanted:
+        return None
+    found = set()
+    for text in event_texts:
+        for regex in (_ASN_DIRECT_RE, _ASN_EXPLICIT_RE):
+            for match in regex.finditer(text):
+                found.add("AS" + match.group(1))
+    matched = sorted(wanted & found)
+    if not matched:
+        return None
+    if len(matched) == 1:
+        evidence = f"Matched ASN {matched[0]}"
+    else:
+        evidence = "Matched ASNs " + ", ".join(matched)
+    return 0.85, _plain_evidence(evidence)
+
+
+def _rule_package(asset_packages, event):
+    wanted = {}
+    for raw in asset_packages:
+        low = raw.strip().lower()
+        if len(low) < 3:
+            continue
+        wanted[low] = raw.strip()
+    if not wanted:
+        return None
+    matched = set()
+    for text in event["texts"]:
+        for match in _PACKAGE_MARKER_RE.finditer(text):
+            low = match.group(1).lower()
+            if low in wanted:
+                matched.add(low)
+    for text in list(event["tags"]) + list(event["entities"]):
+        low = text.strip().lower()
+        if low in wanted:
+            matched.add(low)
+    for text in (event["title"].lower(), event["body"].lower()):
+        for low in wanted:
+            if low not in matched and _contains_term(low, text):
+                matched.add(low)
+    if not matched:
+        return None
+    listed = sorted(matched)
+    quoted = ", ".join(f'"{_plain_evidence(wanted[low])}"' for low in listed)
+    if len(listed) == 1:
+        evidence = f"Matched package {quoted}"
+    else:
+        evidence = f"Matched packages {quoted}"
+    return 0.75, _plain_evidence(evidence)
+
+
+def _rule_host_tag(asset_tags, event_tag_texts):
+    wanted = []
+    seen = set()
+    for raw in asset_tags:
+        tag = raw.strip()
+        low = tag.lower()
+        if len(low) < 3 or low in _GENERIC_TAGS or low in seen:
+            continue
+        seen.add(low)
+        wanted.append((low, tag))
+    if not wanted:
+        return None
+    # Exact label match only: an asset tag must equal an event tag or entity
+    # after trimming and case-folding. No substring or phrase containment, so
+    # "vendor" does not match the event tag "Edge Vendor".
+    event_labels = {text.strip().lower() for text in event_tag_texts if text.strip()}
+    matched = []
+    for low, tag in wanted:
+        if low in event_labels:
+            matched.append(tag)
+    if not matched:
+        return None
+    matched.sort(key=lambda tag: tag.lower())
+    confidence = 0.75 if len(matched) >= 2 else 0.60
+    quoted = ", ".join(f'"{_plain_evidence(tag)}"' for tag in matched)
+    return confidence, _plain_evidence(f"Matched host tags: {quoted}")
 
 
 def _rule_kev(category, domain, event_tags, asset_fields):
@@ -277,14 +480,26 @@ def correlate(inventory, events) -> list[dict]:
         if event is None:
             continue
         event_lower = [text.lower() for text in event["texts"] if text]
+        event_tag_texts = [
+            text.lower() for text in (event["tags"] + event["entities"]) if text
+        ]
         for asset in assets:
             candidates = []
             cve = _rule_cve(asset["cves"], event["texts"])
             if cve is not None:
                 candidates.append((cve[0], 0, "cve_explicit", cve[1]))
+            cpe = _rule_cpe(asset["cpes"], event["texts"])
+            if cpe is not None:
+                candidates.append((cpe[0], 1, "cpe_match", cpe[1]))
+            asn = _rule_asn(asset["asns"], event["texts"])
+            if asn is not None:
+                candidates.append((asn[0], 2, "asn_match", asn[1]))
             indicator = _rule_indicator(asset["indicators"], event_lower)
             if indicator is not None:
-                candidates.append((indicator[0], 1, "indicator_match", indicator[1]))
+                candidates.append((indicator[0], 3, "indicator_match", indicator[1]))
+            package = _rule_package(asset["packages"], event)
+            if package is not None:
+                candidates.append((package[0], 4, "package_match", package[1]))
             kev = _rule_kev(
                 event["category"],
                 event["domain"],
@@ -292,7 +507,10 @@ def correlate(inventory, events) -> list[dict]:
                 asset["kev_fields"],
             )
             if kev is not None:
-                candidates.append((kev[0], 2, "kev_vendor_product", kev[1]))
+                candidates.append((kev[0], 5, "kev_vendor_product", kev[1]))
+            host_tag = _rule_host_tag(asset["tags"], event_tag_texts)
+            if host_tag is not None:
+                candidates.append((host_tag[0], 6, "host_tag_match", host_tag[1]))
             if not candidates:
                 continue
             confidence, _priority, rule, evidence = max(
