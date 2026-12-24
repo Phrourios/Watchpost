@@ -92,7 +92,16 @@ def tour_text(board: dict) -> str:
         f" {_count(board, 'exposure_summary', 'certs_expired')} expired.",
         "   Observed signals only: no risk score, no accuracy claim.",
         "",
-        "3. ASSETS (view 9) and CONSEQUENCE (view 12): what one event costs.",
+        "3. VERIFY (view 12) and ENRICH (view 13): your targets and your CVEs.",
+        f"   Verify: {_count(board, 'verify_summary', 'targets')} declared targets,"
+        f" {_count(board, 'verify_summary', 'changes')} changes and"
+        f" {_count(board, 'verify_summary', 'findings')} findings in the newest run.",
+        f"   Enrich: {_count(board, 'enrich_summary', 'tracked')} of"
+        f" {_count(board, 'enrich_summary', 'cves')} CVEs cached,"
+        f" {_count(board, 'enrich_summary', 'with_exploits')} with a known exploit.",
+        "   Verify probes declared targets only; EPSS is a probability, not a score.",
+        "",
+        "4. ASSETS (view 9) and CONSEQUENCE (view 14): what one event costs.",
         f"   {_count(board, 'asset_summary', 'total')} assets,"
         f" {_count(board, 'asset_summary', 'correlations')} correlations,"
         f" {len(_list(board, 'asset_summary', 'spofs'))} single points of failure.",
@@ -106,7 +115,7 @@ def tour_text(board: dict) -> str:
         f" {scenarios} What-If scenarios.")
     lines += [
         "",
-        "4. ENGAGEMENTS (view 15): authorized exercises, scored honestly.",
+        "5. ENGAGEMENTS (view 17): authorized exercises, scored honestly.",
     ]
     ttp_uses = _count(board, "engagement_summary", "ttp_uses")
     if ttp_uses:
@@ -124,7 +133,7 @@ def tour_text(board: dict) -> str:
         lines.append("   No engagement journal entries yet.")
     lines += [
         "",
-        "5. MEMORY (view 13), BACKTEST (view 14), FEDERATION (view 16): learning over time.",
+        "6. MEMORY (view 15), BACKTEST (view 16), FEDERATION (view 18): learning over time.",
         f"   {_count(board, 'memory_summary', 'predictions')} predictions,"
         f" {_count(board, 'memory_summary', 'outcomes')} recorded outcomes,"
         f" {_count(board, 'backtest_summary', 'compared')} comparisons backtested.",
@@ -135,7 +144,7 @@ def tour_text(board: dict) -> str:
         " in the quarantine inbox.")
     lines += [
         "",
-        "6. CLI: the board answers from the terminal too.",
+        "7. CLI: the board answers from the terminal too.",
         '   ./bin/watchpost query "kev openssl"',
         "   ./bin/watchpost asset edge-gw-01 --blast",
         "   python3 tools/notify.py --root <demo> --dry-run",

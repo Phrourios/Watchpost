@@ -23,7 +23,8 @@ from watchpost.inventory import load_inventory  # noqa: E402
 from watchpost.memory import snapshot_board  # noqa: E402
 from watchpost.normalize import normalize_record  # noqa: E402
 from watchpost.schema import SchemaError, validate_event  # noqa: E402
-from watchpost.store import write_text_atomic  # noqa: E402
+from watchpost.store import write_json_atomic, write_text_atomic  # noqa: E402
+from watchpost.verify import save_run, verify_run_id  # noqa: E402
 
 SENTINEL = "WPSENTINEL-7f3a9c"
 ASSET_SENTINEL = "WPASSET-9c4e2b"
@@ -46,6 +47,17 @@ SEED_EXPOSURE = """{
   ],
   "auto_probe": false,
   "thresholds": {"cert_expiry_days": 30, "ct_max_entries": 200}
+}
+"""
+
+SEED_VERIFY = """{
+  "targets": [
+    {"id": "portal-web", "host": "portal.example.invalid", "ports": [443, 80],
+     "tls": true, "http": true},
+    {"id": "db-internal", "host": "203.0.113.10", "ports": [5432],
+     "tls": false, "http": false}
+  ],
+  "thresholds": {"cert_expiry_days": 30, "probe_timeout_seconds": 2.0}
 }
 """
 
@@ -203,14 +215,6 @@ def _iso(dt: datetime) -> str:
 
 def _line(obj: dict) -> str:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False) + "\n"
-
-
-def _pattern(seed: int, length: int = 24) -> str:
-    codes = []
-    for i in range(length):
-        v = (seed * 31 + i * 17) % 13
-        codes.append("2" if v == 0 else "3" if v in (5, 11) and i < length - 3 else "1")
-    return "".join(codes)
 
 
 def _health(collector: str, source: str, run_id: str, fetched_at: datetime, ok: bool,
@@ -465,6 +469,129 @@ def _seed_exposure(root: Path, now: datetime) -> None:
         save_snapshot(root, snapshot)
 
 
+def _verify_runs(now: datetime) -> list[dict]:
+    """Two synthetic verify runs: baseline one day back, current 10 min back.
+
+    The pair exercises the drift types the analyzer reports: a declared port
+    that closed, a certificate that began expiring and a changed response
+    header. Fixed timestamps relative to ``now`` keep the stored runs
+    byte-identical on every demo build. No network; hosts use the reserved
+    documentation range and the ``.invalid`` TLD.
+    """
+    baseline_at = _iso((now - timedelta(days=1)).replace(microsecond=0))
+    current_at = _iso((now - timedelta(minutes=10)).replace(microsecond=0))
+
+    def run(observed_at: str, results: list[dict]) -> dict:
+        body = {"observed_at": observed_at, "results": results}
+        body["id"] = verify_run_id(body)
+        return body
+
+    def tls_row(port: int | None, status: str, days_left: int | None) -> dict:
+        not_after = _iso((now + timedelta(days=days_left)).replace(microsecond=0)) \
+            if days_left is not None else None
+        return {"port": port, "status": status, "fingerprint": "sha256:demo-portal",
+                "issuer": "Demo TLS CA", "not_after": not_after,
+                "days_remaining": days_left, "error": ""}
+
+    def portal(port_80_state: str, tls_status: str, days_left: int,
+               server: str) -> dict:
+        return {
+            "target_id": "portal-web",
+            "host": "portal.example.invalid",
+            "ports": [{"port": 443, "state": "open", "detail": ""},
+                      {"port": 80, "state": port_80_state, "detail": ""}],
+            "tls": tls_row(443, tls_status, days_left),
+            "http": [{"url": "https://portal.example.invalid/", "status": 200,
+                      "headers": {"server": server}, "set_cookie_insecure": False,
+                      "error": ""}],
+        }
+
+    def db(port_state: str) -> dict:
+        return {"target_id": "db-internal", "host": "203.0.113.10",
+                "ports": [{"port": 5432, "state": port_state, "detail": ""}],
+                "tls": {"port": None, "status": "none", "fingerprint": "",
+                        "issuer": "", "not_after": None, "days_remaining": None,
+                        "error": ""},
+                "http": []}
+
+    return [
+        run(baseline_at, [portal("open", "ok", 300, "demo-web/0.9"), db("open")]),
+        run(current_at, [portal("closed", "expiring", 12, "demo-web/1.0"),
+                         db("closed")]),
+    ]
+
+
+def _seed_verify(root: Path, now: datetime) -> None:
+    """Write the demo verify config if missing and rebuild the demo runs.
+
+    The config is only written when absent so operator edits survive. The run
+    store is always rebuilt from the two synthetic runs, so rerunning demo_data
+    at the same --now writes identical bytes.
+    """
+    config_path = root / "feeds" / "verify.json"
+    if not config_path.exists():
+        write_text_atomic(config_path, SEED_VERIFY)
+    store_path = root / "data" / "verify" / "observations.jsonl"
+    if store_path.exists():
+        store_path.unlink()
+    for record in _verify_runs(now):
+        save_run(root, record)
+
+
+def _seed_enrich(root: Path, now: datetime) -> None:
+    """Write cached EPSS and Exploit-DB data for the demo CVEs.
+
+    Synthetic scores and exploit rows for the CVEs the demo events mention, so
+    the ENRICH view has content with no network. ``fetched_at`` is fixed to the
+    demo timestamp, so the entries read as fresh on the same build and the
+    store is byte-identical on every rerun.
+    """
+    fetched_at = _iso(now.replace(microsecond=0))
+    score_date = fetched_at[:10]
+
+    def epss_entry(score: float, percentile: float) -> dict:
+        return {"score": score, "percentile": percentile, "date": score_date,
+                "fetched_at": fetched_at}
+
+    epss = {
+        "updated_at": fetched_at,
+        "model_version": "v2026.06.15",
+        "score_date": score_date,
+        "entries": {
+            "CVE-2026-12034": epss_entry(0.9341, 0.9721),
+            "CVE-2026-11002": epss_entry(0.8812, 0.9503),
+            "CVE-2026-13001": epss_entry(0.7523, 0.9102),
+            "CVE-2021-44228": epss_entry(0.9999, 0.9999),
+        },
+    }
+    enrich_dir = root / "data" / "enrich"
+    enrich_dir.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(enrich_dir / "epss.json", epss)
+
+    index = {
+        "built_at": fetched_at,
+        "source": "https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv",
+        "rows_scanned": 47182,
+        "by_cve": {
+            "CVE-2026-12034": [
+                {"id": "51800", "file": "ivanti_swl_auth.py", "description":
+                    "Ivanti Secure Workspace auth bypass", "date_published": "2026-11-02",
+                 "verified": True, "type": "remote", "platform": "Multiple"},
+            ],
+            "CVE-2021-44228": [
+                {"id": "50592", "file": "log4j_rce.rb", "description":
+                    "Apache Log4j 2 - Remote Code Execution (Log4Shell)",
+                 "date_published": "2021-12-11", "verified": True, "type": "webapps",
+                 "platform": "Java"},
+                {"id": "50593", "file": "log4j_jndi_probe.txt", "description":
+                    "Apache Log4j 2 - JNDI lookup probe", "date_published": "2021-12-12",
+                 "verified": False, "type": "webapps", "platform": "Java"},
+            ],
+        },
+    }
+    write_json_atomic(enrich_dir / "exploits.json", index)
+
+
 def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     root = Path(root)
     feeds_dir = root / "feeds"
@@ -485,7 +612,6 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
 
     run_id = f"demo-{seed:04d}"
     raw_records: list[dict] = []
-    health_lines: list[dict] = []
 
     # RSS raw records (collector contract shape)
     rss = [
@@ -591,7 +717,6 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     write_text_atomic(kev_path, "".join(kev_lines))
 
     # Health: rss and kev feeds.
-    base = _pattern(seed)
     feed_health = [
         ("rss", "news", 6, True, "ok", 15),
         ("rss", "patch", 23, True, "slow", 30),
@@ -638,11 +763,13 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     _seed_federation(root, now, normal)
     _seed_engagements(root, now)
     _seed_exposure(root, now)
+    _seed_verify(root, now)
+    _seed_enrich(root, now)
 
     return {"raw": len(rss_lines) + len(kev_lines), "health": len(rss_health) + len(kev_health) + len(check_lines),
             "sentinel": SENTINEL, "assets": len(SEED_ASSETS.splitlines()) - 1,
             "asset_sentinel": ASSET_SENTINEL, "engagements": 1,
-            "exposure_snapshots": 2}
+            "exposure_snapshots": 2, "verify_runs": 2, "enrich_cves": 4}
 
 
 def main(argv: list[str] | None = None) -> int:

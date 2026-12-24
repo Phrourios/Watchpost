@@ -99,6 +99,49 @@ class TestExposureDemo(unittest.TestCase):
                           "portal.example.invalid", "vpn.example.invalid"):
                 self.assertNotIn(token, wall_text, token)
 
+    def test_demo_board_verify_and_enrich_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copy_web(root)
+            demo_data.generate(root, parse_now(NOW), seed=1)
+            build(root, now=NOW)
+            board = json.loads((root / "data" / "board.json").read_text())
+            wall_text = (root / "data" / "wall.json").read_text()
+
+            # VERIFY: two declared targets, drift across every change type.
+            verify = board["verify"]
+            summary = board["verify_summary"]
+            self.assertTrue(verify["configured"])
+            self.assertTrue(verify["run_id"].startswith("VER-"))
+            self.assertTrue(verify["previous_run_id"].startswith("VER-"))
+            self.assertEqual(summary["targets"], 2)
+            self.assertGreaterEqual(summary["changes"], 4)
+            self.assertGreaterEqual(summary["findings"], 3)
+            change_types = {row["type"] for row in verify["changes"]}
+            for expected in ("port_state_change", "cert_status_change",
+                             "header_change", "reachability_change"):
+                self.assertIn(expected, change_types)
+
+            # ENRICH: the demo CVEs carry cached EPSS and exploit data.
+            enrich = board["enrich"]
+            esum = board["enrich_summary"]
+            self.assertEqual(esum["cves"], 4)
+            self.assertEqual(esum["tracked"], 4)
+            self.assertEqual(esum["with_exploits"], 2)
+            by_cve = {entry["cve"]: entry for entry in enrich["entries"]}
+            self.assertAlmostEqual(by_cve["CVE-2021-44228"]["epss"]["score"], 0.9999)
+            self.assertEqual(by_cve["CVE-2021-44228"]["exploits"]["verified_count"], 1)
+
+            # The wall allowlist keeps the verify and enrich payloads out.
+            for token in ('"verify"', '"enrich"'):
+                self.assertNotIn(token, wall_text, token)
+
+            # Determinism: regenerating at the same --now rewrites identical runs.
+            runs_path = root / "data" / "verify" / "observations.jsonl"
+            first = runs_path.read_bytes()
+            demo_data.generate(root, parse_now(NOW), seed=1)
+            self.assertEqual(runs_path.read_bytes(), first)
+
     def test_demo_snapshot_determinism_and_config_preservation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
