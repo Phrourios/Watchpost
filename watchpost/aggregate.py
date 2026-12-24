@@ -14,6 +14,7 @@ from .consequence import assess as assess_consequences
 from .consequence import summary as consequence_summary
 from .config import Config, load_config
 from .correlate import correlate
+from .enrich import enrich_report
 from .engagement import load_engagements, score_engagements
 from .exposure import exposure_report
 from .federation import inbox_report as federation_inbox_report
@@ -26,8 +27,10 @@ from .memory import load_predictions
 from .memory import report as memory_report
 from .memory import snapshot_board as snapshot_memory
 from .normalize import normalize_record
+from .providers import providers_report
 from .recovery import load_recovery, recovery_plan
 from .schema import SchemaError, validate_event
+from .verify import verify_report
 from .whatif import evaluate_scenario, load_scenarios
 from .store import (
     read_build,
@@ -538,6 +541,9 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
     inventory = load_inventory(root)
     # OPSEC exposure: analyzed from stored snapshots with the build timestamp.
     exposure_payload = exposure_report(root, now=generated)
+    verify_payload = verify_report(root, now=generated)
+    enrich_payload = enrich_report(root, now=generated)
+    providers_payload = providers_report(root, now=generated)
     correlations = correlate(inventory, events)
     assessments = assess_consequences(inventory, events, correlations)
     hits_payload, hit_summary_payload = build_hits(
@@ -611,6 +617,12 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "hit_summary": hit_summary_payload,
         "exposure": exposure_payload,
         "exposure_summary": exposure_payload["summary"],
+        "verify": verify_payload,
+        "verify_summary": verify_payload["summary"],
+        "enrich": enrich_payload,
+        "enrich_summary": enrich_payload["summary"],
+        "providers": providers_payload,
+        "providers_summary": providers_payload["summary"],
         "attack_paths": attack_path_rows,
         "attack_summary": attack_summary_payload,
         "incidents": incidents_payload,
@@ -664,6 +676,10 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "hit_summary": board["hit_summary"],
         "exposure_changes": board["exposure_summary"]["changes"],
         "exposure_findings": board["exposure_summary"]["findings"],
+        "verify_changes": board["verify_summary"]["changes"],
+        "verify_findings": board["verify_summary"]["findings"],
+        "enrich_cves": board["enrich_summary"]["tracked"],
+        "enrich_with_exploits": board["enrich_summary"]["with_exploits"],
         "attack_paths": len(board["attack_paths"]),
         "incidents": len(board["incidents"]),
         "scenarios": len(board["scenarios"]),

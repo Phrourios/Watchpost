@@ -1094,6 +1094,143 @@ const exposure = normExposure(WP && isObj(WP.exposure) ? WP.exposure : null,
   WP && isObj(WP.exposure_summary) ? WP.exposure_summary : null);
 const exposureSummary = exposure.summary;
 
+/* ---------------- verify / enrich / providers ---------------- */
+function normVerifyChange(raw){
+  if (!isObj(raw)) return null;
+  return {
+    level: strOr(raw.level, "info"),
+    type: strOr(raw.type, "change"),
+    target: strOr(raw.target, ""),
+    detail: strOr(raw.detail, ""),
+  };
+}
+function normVerifyFinding(raw){
+  if (!isObj(raw)) return null;
+  return {
+    level: strOr(raw.level, "info"),
+    target: strOr(raw.target, ""),
+    detail: strOr(raw.detail, ""),
+  };
+}
+function normVerifyResult(raw){
+  if (!isObj(raw)) return null;
+  const tls = isObj(raw.tls) ? raw.tls : {};
+  return {
+    target_id: strOr(raw.target_id, ""),
+    host: strOr(raw.host, ""),
+    ports: (Array.isArray(raw.ports) ? raw.ports : []).filter(isObj).map((row) => ({
+      port: intOr(row.port, 0), state: strOr(row.state, "error"),
+      detail: strOr(row.detail, ""),
+    })),
+    tls: { status: strOr(tls.status, "unknown"), issuer: strOr(tls.issuer, ""),
+      not_after: strOr(tls.not_after, ""), error: strOr(tls.error, "") },
+    http: (Array.isArray(raw.http) ? raw.http : []).filter(isObj).map((row) => ({
+      url: strOr(row.url, ""),
+      status: typeof row.status === "number" ? row.status : null,
+      error: strOr(row.error, ""),
+    })),
+  };
+}
+function normVerify(raw){
+  const rep = isObj(raw) ? raw : {};
+  const tg = isObj(rep.targets) ? rep.targets : {};
+  const s = isObj(rep.summary) ? rep.summary : {};
+  return {
+    configured: rep.configured === true,
+    generated_at: strOr(rep.generated_at, ""),
+    run_id: strOr(rep.run_id, ""),
+    run_at: strOr(rep.run_at, ""),
+    previous_run_id: strOr(rep.previous_run_id, ""),
+    targets: { count: intOr(tg.count, 0), ids: strList(tg.ids) },
+    results: (Array.isArray(rep.results) ? rep.results : []).map(normVerifyResult).filter(Boolean),
+    changes: (Array.isArray(rep.changes) ? rep.changes : []).map(normVerifyChange).filter(Boolean),
+    findings: (Array.isArray(rep.findings) ? rep.findings : []).map(normVerifyFinding).filter(Boolean),
+    summary: {
+      targets: intOr(s.targets, 0),
+      ports_open: intOr(s.ports_open, 0), ports_closed: intOr(s.ports_closed, 0),
+      ports_error: intOr(s.ports_error, 0),
+      targets_unreachable: intOr(s.targets_unreachable, 0),
+      certs_ok: intOr(s.certs_ok, 0), certs_expiring: intOr(s.certs_expiring, 0),
+      certs_expired: intOr(s.certs_expired, 0), certs_error: intOr(s.certs_error, 0),
+      http_ok: intOr(s.http_ok, 0), http_error: intOr(s.http_error, 0),
+      changes: intOr(s.changes, 0), findings: intOr(s.findings, 0),
+    },
+    caveat: strOr(rep.caveat, ""),
+  };
+}
+const verify = normVerify(WP && isObj(WP.verify) ? WP.verify : null);
+const verifySummary = verify.summary;
+
+function normEnrichEntry(raw){
+  if (!isObj(raw)) return null;
+  const ep = isObj(raw.epss) ? raw.epss : null;
+  const ex = isObj(raw.exploits) ? raw.exploits : {};
+  const rows = Array.isArray(ex.entries) ? ex.entries.filter(isObj) : [];
+  return {
+    cve: strOr(raw.cve, ""),
+    epss: ep ? { score: Number(ep.score) || 0, percentile: Number(ep.percentile) || 0,
+      date: strOr(ep.date, ""), fetched_at: strOr(ep.fetched_at, "") } : null,
+    epss_stale: raw.epss_stale === true,
+    exploits: {
+      count: intOr(ex.count, 0), verified_count: intOr(ex.verified_count, 0),
+      entries: rows.map((row) => ({
+        id: strOr(row.id, ""), description: strOr(row.description, ""),
+        date_published: strOr(row.date_published, ""), verified: row.verified === true,
+        type: strOr(row.type, ""), platform: strOr(row.platform, ""),
+      })),
+    },
+    index_stale: raw.index_stale === true,
+  };
+}
+function normEnrich(raw){
+  const rep = isObj(raw) ? raw : {};
+  const s = isObj(rep.summary) ? rep.summary : {};
+  return {
+    generated_at: strOr(rep.generated_at, ""),
+    caveat: strOr(rep.caveat, ""),
+    epss_model_version: strOr(rep.epss_model_version, ""),
+    epss_score_date: strOr(rep.epss_score_date, ""),
+    index_built_at: strOr(rep.index_built_at, ""),
+    index_stale: rep.index_stale === true,
+    truncated: rep.truncated === true,
+    entries: (Array.isArray(rep.entries) ? rep.entries : []).map(normEnrichEntry).filter(Boolean),
+    summary: { cves: intOr(s.cves, 0), tracked: intOr(s.tracked, 0),
+      with_epss: intOr(s.with_epss, 0), with_exploits: intOr(s.with_exploits, 0),
+      stale_epss: intOr(s.stale_epss, 0), index_stale: s.index_stale === true },
+  };
+}
+const enrich = normEnrich(WP && isObj(WP.enrich) ? WP.enrich : null);
+const enrichSummary = enrich.summary;
+
+function normProviders(raw){
+  const rep = isObj(raw) ? raw : {};
+  const s = isObj(rep.summary) ? rep.summary : {};
+  const prov = isObj(rep.providers) ? rep.providers : {};
+  const providers = {};
+  for (const [name, item] of Object.entries(prov))
+    if (isObj(item)) providers[name] = {
+      configured: item.configured === true, key_env: strOr(item.key_env, ""),
+      subject: strOr(item.subject, ""), note: strOr(item.note, ""),
+    };
+  const results = (Array.isArray(rep.results) ? rep.results : []).filter(isObj).map((row) => ({
+    subject: strOr(row.subject, ""), provider: strOr(row.provider, ""),
+    status: strOr(row.status, "error"), facts: isObj(row.facts) ? row.facts : {},
+    detail: strOr(row.detail, ""), fetched_at: strOr(row.fetched_at, ""),
+    stale: row.stale === true,
+  }));
+  return {
+    generated_at: strOr(rep.generated_at, ""),
+    caveat: strOr(rep.caveat, ""),
+    providers,
+    results,
+    summary: { providers_configured: intOr(s.providers_configured, 0),
+      providers_total: intOr(s.providers_total, 0), subjects: intOr(s.subjects, 0),
+      records: intOr(s.records, 0), ok: intOr(s.ok, 0), stale: intOr(s.stale, 0) },
+  };
+}
+const providers = normProviders(WP && isObj(WP.providers) ? WP.providers : null);
+const providersSummary = providers.summary;
+
 
 /* ---------------- state ---------------- */
 const state = { view: "ops", q: "", cat: "all", dom: "all", rel: false, sort: { k: "ts", dir: -1 },
@@ -3034,6 +3171,170 @@ function exportJSON(){
 }
 
 /* ---------------- nav + boot ---------------- */
+/* ---------------- verify ---------------- */
+function verifyChangeRow(row){
+  return el("div", { class: "exp-change " + exposureLevelCls(row.level) },
+    el("span", { class: "exp-change-level", text: row.level.toUpperCase() }),
+    el("span", { class: "exp-change-type", text: row.type.toUpperCase() }),
+    el("span", { class: "exp-change-target", text: row.target }),
+    el("span", { class: "exp-change-detail", text: row.detail }));
+}
+function verifyFindingRow(row){
+  return el("div", { class: "exp-finding " + exposureLevelCls(row.level) },
+    el("span", { class: "exp-change-level", text: row.level.toUpperCase() }),
+    el("span", { class: "exp-change-target", text: row.target }),
+    el("span", { class: "exp-change-detail", text: row.detail }));
+}
+function verifyResultRow(result){
+  const ports = result.ports.map((row) => row.port + ":" + row.state).join(", ") || "no ports";
+  const tls = result.tls.status !== "none" && result.tls.status !== "unknown"
+    ? "tls " + result.tls.status + (result.tls.issuer ? " (" + result.tls.issuer + ")" : "")
+    : "tls " + result.tls.status;
+  const http = result.http.map((row) => row.url + ": " +
+    (row.error ? row.error : "HTTP " + row.status)).join(", ") || "no http";
+  return el("div", { class: "exp-change info" },
+    el("span", { class: "exp-change-target", text: result.target_id }),
+    el("span", { class: "exp-change-detail", text: result.host + " | " + ports }),
+    el("span", { class: "exp-change-detail", text: tls }),
+    el("span", { class: "exp-change-detail", text: http }));
+}
+function viewVerify(v){
+  const s = verifySummary;
+  v.append(el("div", { class: "kpis" },
+    exposureKpi("TARGETS", String(verify.targets.count), "",
+      verify.targets.ids.length ? verify.targets.ids.join(", ") : "declared verify targets"),
+    exposureKpi("PORTS OPEN", String(s.ports_open), s.ports_open ? "warn" : "",
+      "closed " + s.ports_closed + ", errors " + s.ports_error +
+      ", unreachable " + s.targets_unreachable),
+    exposureKpi("CERTS", String(s.certs_ok + s.certs_expiring + s.certs_expired),
+      s.certs_expired ? "crit" : (s.certs_expiring ? "warn" : ""),
+      "ok " + s.certs_ok + ", expiring " + s.certs_expiring + ", expired " +
+      s.certs_expired + ", errors " + s.certs_error),
+    exposureKpi("CHANGES", String(s.changes), s.changes ? "warn" : "",
+      "findings " + s.findings + ", http ok " + s.http_ok + ", errors " + s.http_error)));
+  if (!verify.configured && !verify.run_id){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "LOCAL VERIFY", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO VERIFY CONFIG" }),
+        el("div", { class: "empty-sub", text: "Create feeds/verify.json (python3 tools/verify.py template), then run python3 tools/verify.py collect. Watchpost probes only declared targets and never scans." }))));
+    return;
+  }
+  v.append(el("div", { class: "panel exposure-guard", role: "note" },
+    el("span", { class: "guard-badge", text: "DECLARED TARGETS ONLY" }),
+    el("span", { class: "guard-caveat",
+      text: verify.caveat || "Local probes of declared targets. No scanning, no risk score." })));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "LATEST RUN",
+      el("span", { class: "r", text: verify.run_id ?
+        verify.run_id + " // " + verify.run_at : "NO RUN STORED" })),
+    el("div", { class: "pad" },
+      verify.previous_run_id
+        ? el("div", { class: "hint", text: "COMPARED WITH " + verify.previous_run_id })
+        : el("div", { class: "hint", text: "BASELINE RUN // NO PREVIOUS RUN TO COMPARE" }),
+      el("div", { class: "exp-target-row" },
+        el("span", { class: "exp-target-lbl", text: "TARGETS" }),
+        verify.targets.ids.length ? verify.targets.ids.map((val) => el("span", { class: "tag", text: val }))
+          : el("span", { class: "exp-none", text: "NONE" })))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "RESULTS",
+      el("span", { class: "r", text: verify.results.length + " TARGETS" })),
+    el("div", { class: "pad exp-list" }, ...(verify.results.length ? verify.results.map(verifyResultRow)
+      : [el("div", { class: "exp-none", text: "NO RESULTS" })]))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "CHANGES",
+      el("span", { class: "r", text: verify.changes.length + " VS PREVIOUS RUN" })),
+    el("div", { class: "pad exp-list" }, ...(verify.changes.length ? verify.changes.map(verifyChangeRow)
+      : [el("div", { class: "exp-none", text: "NO CHANGES VS PREVIOUS RUN" })]))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "FINDINGS",
+      el("span", { class: "r", text: verify.findings.length + " OPEN" })),
+    el("div", { class: "pad exp-list" }, ...(verify.findings.length ? verify.findings.map(verifyFindingRow)
+      : [el("div", { class: "exp-none", text: "NO FINDINGS" })]))));
+}
+
+/* ---------------- enrich ---------------- */
+function enrichLevelCls(level){
+  return level === "critical" ? "crit" : (level === "warning" ? "warn" : "info");
+}
+function enrichEpssCls(score){
+  return score >= 0.9 ? "crit" : (score >= 0.5 ? "warn" : "info");
+}
+function enrichCveRow(entry){
+  const epss = entry.epss;
+  const top = entry.exploits.entries[0];
+  return el("div", { class: "exp-change " + enrichLevelCls(epss && epss.score >= 0.9 ? "critical" : "info") },
+    el("span", { class: "exp-change-target", text: entry.cve }),
+    el("span", { class: "exp-change-detail " + enrichEpssCls(epss ? epss.score : 0),
+      text: epss ? "EPSS " + epss.score.toFixed(4) + " (p" +
+        (epss.percentile * 100).toFixed(1) + ")" +
+        (entry.epss_stale ? " STALE" : "") : "EPSS \u2014" }),
+    el("span", { class: "exp-change-type",
+      text: entry.exploits.count ? entry.exploits.count + " EXPLOIT" +
+        (entry.exploits.count === 1 ? "" : "S") + (entry.exploits.verified_count ? " (" +
+        entry.exploits.verified_count + " VERIFIED)" : "") : "NO EXPLOIT INDEXED" }),
+    top ? el("span", { class: "exp-change-detail", text: top.description +
+      (top.verified ? "" : " [unverified]") }) : null);
+}
+function providerStatusChip(name, item){
+  return el("span", { class: "tag", title: item.note + " (key in " + item.key_env + ")",
+    text: name.toUpperCase() + ": " + (item.configured ? "KEY SET" : "NO KEY") });
+}
+function providerRow(row){
+  const facts = row.facts;
+  const factText = [];
+  if (facts.org) factText.push("org " + facts.org);
+  if (Array.isArray(facts.hostnames) && facts.hostnames.length) factText.push("hostnames " + facts.hostnames.join(", "));
+  if (Array.isArray(facts.ports) && facts.ports.length) factText.push("ports " + facts.ports.join(", "));
+  if (Array.isArray(facts.vuln_cves) && facts.vuln_cves.length) factText.push("vulns " + facts.vuln_cves.join(", "));
+  if (typeof facts.noise === "boolean") factText.push("noise " + (facts.noise ? "yes" : "no") +
+    (facts.classification ? " (" + facts.classification + ")" : ""));
+  if (typeof facts.breached_aliases === "number") factText.push("breached aliases " + facts.breached_aliases +
+    (Array.isArray(facts.breaches) && facts.breaches.length ? ": " + facts.breaches.join(", ") : ""));
+  if (facts.observed === false) factText.push("not observed");
+  return el("div", { class: "exp-change " + (row.status === "ok" ? "info" : "warning") },
+    el("span", { class: "exp-change-target", text: row.subject }),
+    el("span", { class: "exp-change-type", text: row.provider.toUpperCase() + ": " + row.status.toUpperCase() }),
+    el("span", { class: "exp-change-detail", text: row.detail || factText.join(" | ") || "\u2014" }),
+    el("span", { class: "exp-change-header", text: row.fetched_at + (row.stale ? " STALE" : "") }));
+}
+function viewEnrich(v){
+  const s = enrichSummary;
+  v.append(el("div", { class: "kpis" },
+    exposureKpi("CVES", String(s.cves), "", "CVEs in inventory and events"),
+    exposureKpi("TRACKED", String(s.tracked), "", "CVEs with cached enrichment"),
+    exposureKpi("WITH EPSS", String(s.with_epss), s.with_epss ? "warn" : "",
+      "stale: " + s.stale_epss),
+    exposureKpi("WITH EXPLOITS", String(s.with_exploits), s.with_exploits ? "warn" : "",
+      enrich.index_stale ? "exploit index stale" : "exploit index current"),
+    exposureKpi("PROVIDERS", s.providers_configured + "/" + s.providers_total,
+      s.providers_configured ? "" : "warn", "API keys configured in the environment")));
+  v.append(el("div", { class: "panel exposure-guard", role: "note" },
+    el("span", { class: "guard-badge", text: "CACHED PUBLIC DATA" }),
+    el("span", { class: "guard-caveat", text: enrich.caveat || "EPSS is a probability model, not a risk score." })));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "CVE EXPLOITABILITY",
+      el("span", { class: "r", text: enrich.entries.length + " ENTRIES" +
+        (enrich.truncated ? " (TRUNCATED)" : "") })),
+    el("div", { class: "pad exp-list" }, ...(enrich.entries.length ? enrich.entries.map(enrichCveRow)
+      : [el("div", { class: "exp-none", text: "NO CVE ENRICHMENT YET // RUN python3 tools/enrich.py run" })]))));
+  const providerNames = Object.keys(providers.providers).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "API PROVIDERS",
+      el("span", { class: "r", text: providersSummary.ok + " OK / " + providersSummary.records + " RECORDS" })),
+    el("div", { class: "pad" },
+      el("div", { class: "exp-target-row" },
+        el("span", { class: "exp-target-lbl", text: "KEYS" }),
+        providerNames.length ? providerNames.map((name) => providerStatusChip(name, providers.providers[name]))
+          : el("span", { class: "exp-none", text: "NONE" })),
+      el("div", { class: "hint", text: "Keys are read from the environment at run time and never stored." }))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "PROVIDER RESULTS",
+      el("span", { class: "r", text: providers.results.length + " CACHED LOOKUPS" })),
+    el("div", { class: "pad exp-list" }, ...(providers.results.length ? providers.results.map(providerRow)
+      : [el("div", { class: "exp-none", text: "NO PROVIDER LOOKUPS YET // RUN python3 tools/enrich.py providers --all-subjects" })]))));
+}
+
 const VIEWS = [
   ["ops", "OPS DECK", "M3 12h4l3-8 4 16 3-8h4"],
   ["map", "SITUATION", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20"],
@@ -3046,6 +3347,8 @@ const VIEWS = [
   ["assets", "ASSETS", "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"],
   ["hits", "HITS", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2"],
   ["opsec", "OPSEC", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7zM12 8v5M12 16h.01"],
+  ["verify", "VERIFY", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7zM8.5 12l2.5 2.5 4.5-4.5"],
+  ["enrich", "ENRICH", "M4 19V5M4 19h16M8 15l3-4 3 2 4-6"],
   ["consequence", "CONSEQUENCE", "M3 10h4v4H3zM9 12l7-7h4M9 12l7 7h4M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
   ["memory", "MEMORY", "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0v-1a3 3 0 0 0 0-6V7a4 4 0 0 0-4-4M8 8h8M8 12h8M8 16h8"],
   ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
@@ -3071,6 +3374,8 @@ function buildNav(){
       if (expFind) badge = el("span", { class: "badge crit", text: expFind + " FIND" });
       else if (exposureSummary.certs_expiring) badge = el("span", { class: "badge warn", text: exposureSummary.certs_expiring + " WARN" });
     }
+    if (id === "verify" && verifySummary.changes) badge = el("span", { class: "badge warn", text: verifySummary.changes + " CHG" });
+    if (id === "enrich" && enrichSummary.with_exploits) badge = el("span", { class: "badge warn", text: enrichSummary.with_exploits + " XPL" });
     if (id === "consequence" && incidentSummary.count){
       const critInc = incidents.some((i) => i.critical_impacted > 0);
       badge = el("span", { class: "badge " + (critInc ? "crit" : "warn"), text: incidentSummary.count + " INC" });
@@ -3131,7 +3436,8 @@ function updateLocChip(){
 }
 const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", trends: "TRENDS", actors: "ACTORS",
   feeds: "FEED REGISTRY", status: "STATUS", archive: "ARCHIVE", assets: "ASSET GRAPH",
-  hits: "ASSET HITS", opsec: "OPSEC EXPOSURE",
+  hits: "ASSET HITS", opsec: "OPSEC EXPOSURE", verify: "LOCAL VERIFY",
+  enrich: "CVE ENRICHMENT",
   consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
   engagement: "ENGAGEMENT JOURNAL",
   federation: "FEDERATION INBOX", wall: "WALL" };
@@ -3159,7 +3465,7 @@ function render(){
   ({ ops: viewOps, map: viewMap, timeline: viewTimeline, trends: viewTrends, actors: viewActors,
     feeds: viewFeeds, status: viewStatus, archive: viewArchive, assets: viewAssets,
     hits: viewHits,
-    opsec: viewOpsec,
+    opsec: viewOpsec, verify: viewVerify, enrich: viewEnrich,
     consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
     engagement: viewEngagement,
     federation: viewFederation }[state.view] || viewOps)(v);

@@ -221,18 +221,20 @@ def _cookies_insecure(message) -> bool:
     return False
 
 
-def http_fetch(url: str) -> dict:
+def http_fetch(url: str, timeout: float | None = None) -> dict:
     """Fetch one endpoint: status, selected headers and an insecure-cookie flag.
 
     At most ``HTTP_READ_CAP`` bytes of the body are read; cookie values are
-    never stored, only whether the Secure flag was missing.
+    never stored, only whether the Secure flag was missing. ``timeout``
+    defaults to :data:`NET_TIMEOUT`.
     """
+    timeout_value = timeout if timeout else NET_TIMEOUT
     try:
         request = urllib.request.Request(url, headers={
             "User-Agent": USER_AGENT,
             "Accept": "*/*",
         })
-        with urllib.request.urlopen(request, timeout=NET_TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=timeout_value) as response:
             status = getattr(response, "status", None)
             headers = _selected_headers(response.headers)
             insecure = _cookies_insecure(response.headers)
@@ -297,11 +299,12 @@ def _decode_cert_der(der: bytes) -> dict | None:
                 pass
 
 
-def _verified_peer_cert(host: str, port: int) -> dict | None:
+def _verified_peer_cert(host: str, port: int, timeout: float | None = None) -> dict | None:
     """Fallback: a second, verified connection to read the peer certificate."""
+    timeout_value = timeout if timeout else NET_TIMEOUT
     try:
         context = ssl.create_default_context()
-        with socket.create_connection((host, port), timeout=NET_TIMEOUT) as sock:
+        with socket.create_connection((host, port), timeout=timeout_value) as sock:
             with context.wrap_socket(sock, server_hostname=host) as tls:
                 cert = tls.getpeercert()
         return cert if isinstance(cert, dict) else None
@@ -309,19 +312,21 @@ def _verified_peer_cert(host: str, port: int) -> dict | None:
         return None
 
 
-def tls_fetch(host: str, port: int = 443) -> dict:
+def tls_fetch(host: str, port: int = 443, timeout: float | None = None) -> dict:
     """Read a server certificate without verification.
 
     The context is unverified (check_hostname False, CERT_NONE) so expired
     and self-signed certificates are still read. Errors are class names.
+    ``timeout`` defaults to :data:`NET_TIMEOUT`.
     """
+    timeout_value = timeout if timeout else NET_TIMEOUT
     row = {"host": host, "port": port, "fingerprint": "", "subject": "",
            "issuer": "", "not_before": None, "not_after": None, "error": None}
     try:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
-        with socket.create_connection((host, port), timeout=NET_TIMEOUT) as sock:
+        with socket.create_connection((host, port), timeout=timeout_value) as sock:
             with context.wrap_socket(sock, server_hostname=host) as tls:
                 der = tls.getpeercert(binary_form=True)
     except (OSError, ssl.SSLError, ValueError) as exc:
@@ -333,7 +338,7 @@ def tls_fetch(host: str, port: int = 443) -> dict:
     row["fingerprint"] = "sha256:" + hashlib.sha256(der).hexdigest()
     decoded = _decode_cert_der(der)
     if decoded is None:
-        decoded = _verified_peer_cert(host, port)
+        decoded = _verified_peer_cert(host, port, timeout_value)
     if decoded:
         row["subject"] = _name_string(decoded.get("subject"))
         row["issuer"] = _name_string(decoded.get("issuer"))
