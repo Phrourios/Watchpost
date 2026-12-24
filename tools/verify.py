@@ -28,9 +28,10 @@ def _print_json(document: object) -> None:
 def _print_rows(label: str, rows: list[dict]) -> None:
     print(f"{label}: {len(rows)}")
     for row in rows[:MAX_PRINT_ROWS]:
-        kind = row.get("type") or row.get("level", "info")
-        print(f"  {row.get('level', 'info')} {kind} {row.get('target', '')}: "
-              f"{row.get('detail', '')}")
+        level = row.get("level", "info")
+        kind = row.get("type")
+        middle = f"{level} {kind}" if kind else level
+        print(f"  {middle} {row.get('target', '')}: {row.get('detail', '')}")
     if len(rows) > MAX_PRINT_ROWS:
         print(f"  ... and {len(rows) - MAX_PRINT_ROWS} more")
 

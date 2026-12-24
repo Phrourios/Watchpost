@@ -18,7 +18,6 @@ import hashlib
 import json
 import re
 import socket
-import ssl
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -494,7 +493,7 @@ def _run_summary(results: list[dict]) -> dict:
         ports_open += states.count("open")
         ports_closed += states.count("closed")
         ports_error += states.count("error")
-        if states and all(state != "open" for state in states):
+        if _is_unreachable(result):
             unreachable += 1
         tls = result.get("tls") or {}
         status = tls.get("status") if tls.get("status") in cert_counts else "unknown"
@@ -607,13 +606,21 @@ def _compare_http(current: dict, previous: dict, changes: list[dict]) -> None:
 
 
 def _is_unreachable(result: dict) -> bool:
-    states = [row["state"] for row in result.get("ports") or []]
-    if not states:
-        return True
-    if any(state == "open" for state in states):
+    """True when the target declares probes and every one of them failed.
+
+    A target with no declared probes at all is unprobed, not unreachable.
+    """
+    ports = result.get("ports") or []
+    if any(row.get("state") == "open" for row in ports):
         return False
-    return not any((row.get("status") or 499) < 500 and not row.get("error")
-                   for row in result.get("http") or [])
+    for row in result.get("http") or []:
+        code = row.get("status")
+        if not row.get("error") and isinstance(code, int) and code < 500:
+            return False
+    tls = result.get("tls") or {}
+    if tls.get("status") in ("ok", "expiring", "expired"):
+        return False
+    return bool(ports) or bool(result.get("http")) or tls.get("port") is not None
 
 
 def _compare_reachability(current: dict, previous: dict, changes: list[dict]) -> None:
