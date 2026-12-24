@@ -57,17 +57,17 @@ One run performs, per target:
 - an HTTP fetch of `https://<host>/` and `http://<host>/` when `http` is
   true; status, selected response headers and an insecure Set-Cookie flag
 
-A single failing target is recorded as an error field and never aborts the
-run. Cookie values are never stored; only whether the Secure flag was
-missing.
+A single failing target becomes an error field and the run continues. The
+collector stores no cookie values; it records only whether the Secure flag
+was missing.
 
 ## Run store
 
-Runs are stored as content-addressed records under
+The collector stores runs as content-addressed records under
 `data/verify/observations.jsonl`. The run id is `VER-` plus 12 hex
 characters of sha256 over the canonical run JSON, so two identical runs at
-the same second dedupe to one record. The newest 50 runs are kept; older
-records are pruned on the next write.
+the same second dedupe to one record. It keeps the newest 50 runs and
+prunes older records on the next write.
 
 ## Drift rules
 
@@ -81,7 +81,7 @@ change types:
 | `header_change` | `info` | A URL's HTTP status or response headers changed. |
 | `reachability_change` | `warning` when a target became unreachable, else `info` | All declared probes of a target failed or recovered. |
 
-Absolute findings are reported from the newest run alone: expired or
+The report lists absolute findings from the newest run alone: expired or
 expiring certificates, closed declared ports, unreachable URLs, server
 errors, cookies without the Secure flag, fully unreachable targets and
 targets that declare TLS but returned no certificate.
