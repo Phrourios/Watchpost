@@ -62,6 +62,11 @@ Open `http://127.0.0.1:8470`. Full setup, timer and kiosk notes: [INSTALL.md](IN
 ## Views
 
 <p align="center">
+  <img src="assets/screenshots/hits.png" alt="Watchpost hits view showing a KEV event matched to assets with its blast radius" width="32%">
+  <img src="assets/screenshots/opsec.png" alt="Watchpost OPSEC exposure view showing observed changes and findings" width="32%">
+  <img src="assets/screenshots/engagement.png" alt="Watchpost engagement journal showing TTP coverage and a missed technique" width="32%">
+</p>
+<p align="center">
   <img src="assets/screenshots/asset-graph.png" alt="Watchpost asset graph showing dependencies, single points of failure and correlated assets" width="49%">
   <img src="assets/screenshots/consequence.png" alt="Watchpost consequence view showing attack paths, target criticality and assumptions" width="49%">
   <img src="assets/screenshots/operational-memory.png" alt="Watchpost operational memory comparing predictions with recorded outcomes" width="49%">

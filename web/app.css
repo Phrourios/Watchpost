@@ -30,18 +30,25 @@ html,body{height:100%}
 body{background:var(--bg);color:var(--text);font:var(--fs-data)/1.5 var(--mono);
   -webkit-font-smoothing:antialiased;overflow:hidden}
 button,input,select{font:inherit;color:inherit;background:none;border:none;outline:none}
+/* visible keyboard focus on every interactive control, appears instantly */
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+/* figures that compare use tabular numerals */
+.kpi .v,.qcard .a,#readout,table{font-variant-numeric:tabular-nums}
 ::selection{background:var(--cyan-dim);color:#000}
 h1,h2,.sans{font-family:var(--sans);letter-spacing:.04em}
 
-#app{display:grid;grid-template-columns:200px 1fr;grid-template-rows:50px 1fr 26px;height:100vh;height:100dvh}
+#app{display:grid;grid-template-columns:200px minmax(0,1fr);grid-template-rows:50px minmax(0,1fr) 26px;height:100vh;height:100dvh}
 
-/* ---------- brand + nav ---------- */
-#brand{grid-column:1;grid-row:1;display:flex;flex-direction:column;justify-content:center;gap:2px;
-  padding:0 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+/* ---------- rail: brand + scrolling nav + footer, one flex column ---------- */
+#rail{grid-column:1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;
+  border-right:1px solid var(--line)}
+#brand{flex:0 0 50px;display:flex;flex-direction:column;justify-content:center;gap:2px;
+  padding:0 14px;border-bottom:1px solid var(--line)}
 #brand .wm{display:flex;align-items:center;gap:8px;font-family:var(--sans);font-size:15px;letter-spacing:.14em;color:var(--cyan)}
 #brand .wm svg{width:16px;height:16px}
 #brand .sub{font-size:8.5px;letter-spacing:.12em;color:var(--dim)}
-#nav{grid-column:1;grid-row:2;border-right:1px solid var(--line);display:flex;flex-direction:column;overflow-y:auto;padding:8px 0}
+#nav{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-y:auto;padding:8px 0;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 #nav button{display:flex;align-items:center;gap:8px;width:100%;padding:9px 12px;cursor:pointer;
   color:var(--dim);letter-spacing:.1em;font-size:10.5px;text-align:left;border-left:2px solid transparent;position:relative}
 #nav button .num{color:var(--dimmer);font-size:8.5px;letter-spacing:.08em}
@@ -53,7 +60,7 @@ h1,h2,.sans{font-family:var(--sans);letter-spacing:.04em}
 #nav button:hover{color:var(--text);background:var(--panel)}
 #nav button.on{color:var(--cyan);border-left-color:var(--cyan);background:var(--panel2)}
 #nav button.on .num{color:var(--cyan-dim)}
-#railfoot{margin-top:auto;padding:12px;border-top:1px solid var(--line2);font-size:8.5px;color:var(--dim);
+#railfoot{flex:none;padding:10px 12px;border-top:1px solid var(--line2);font-size:8.5px;color:var(--dim);
   display:grid;gap:4px;letter-spacing:.1em}
 #railfoot .up{color:var(--green)}
 #railfoot .dn{color:var(--red)}
@@ -665,11 +672,16 @@ body.wall #wall{display:flex;flex-direction:column}
 #wall .wtop .tconchip{margin-left:24px;font-family:var(--sans);letter-spacing:.14em;font-size:22px}
 #wall .scene{flex:1;display:flex;flex-direction:column;justify-content:center;overflow:hidden;animation:fadein .8s}
 @keyframes fadein{from{opacity:0}to{opacity:1}}
-#wall .bigrow{border-left:3px solid var(--cyan);padding:18px 26px;margin-bottom:14px;background:linear-gradient(90deg,var(--panel),transparent 70%)}
+#wall .bigrow{border-left:3px solid var(--cyan);padding:18px 26px;margin-bottom:14px;flex:none;
+  background:linear-gradient(90deg,var(--panel),transparent 70%)}
 #wall .bigrow .src{font-size:14px;color:var(--dim);letter-spacing:.18em}
 #wall .bigrow .txt{font-family:var(--sans);font-size:34px;line-height:1.25}
 #wall .bigrow.vuln{border-color:var(--mag)}
 #wall .bigrow.scene{border-color:var(--amber)}
+#wall .wcon{font-family:var(--sans);font-size:120px;font-weight:700;line-height:1}
+#wall .wcon-sub{font-size:22px;color:var(--dim);letter-spacing:.2em}
+#wall .whist{flex-direction:row;gap:18px}
+#wall svg.trace{max-width:100%;height:auto}
 #wall .navhint{position:fixed;top:26px;left:56px;font-size:11px;color:var(--dimmer);letter-spacing:.2em}
 #wall .wexit{position:fixed;bottom:26px;right:34px;font-size:11px;color:var(--dim);letter-spacing:.2em;border:1px solid var(--line);padding:8px 14px;cursor:pointer}
 #wall .wexit:hover{color:var(--cyan);border-color:var(--cyan-dim)}
@@ -758,8 +770,12 @@ body.wall #wall{display:flex;flex-direction:column}
   .grid3{grid-template-columns:1fr}
 }
 @media (max-width:720px){
-  #app{grid-template-columns:1fr;grid-template-rows:44px 1fr 44px}
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) 44px}
+  #rail{display:contents}
   #brand{display:none}
+  #topbar{grid-column:1;grid-row:1;flex-wrap:wrap;row-gap:6px;padding:6px 10px;height:auto}
+  #readout{flex-wrap:wrap;row-gap:4px;margin-left:0}
+  #view{grid-column:1;grid-row:2}
   #nav{grid-column:1;grid-row:3;flex-direction:row;overflow-x:auto;border-right:none;border-top:1px solid var(--line);padding:0}
   #nav button{flex-direction:column;gap:2px;padding:6px 10px;border-left:none;border-top:2px solid transparent;font-size:8px}
   #nav button.on{border-left:none;border-top-color:var(--cyan)}
@@ -772,6 +788,21 @@ body.wall #wall{display:flex;flex-direction:column}
   .item .hot{justify-self:start}
   .grid2{grid-template-columns:1fr}
   #view{padding:8px}
+  /* contain wide tables/cards so the view itself never scrolls sideways */
+  #view .panel{overflow-x:auto}
+  #wall{padding:20px 16px}
+  #wall .wtop{flex-wrap:wrap;row-gap:6px;font-size:11px;letter-spacing:.14em;padding-bottom:10px}
+  #wall .wtop .big{font-size:30px}
+  #wall .wtop .tconchip{margin-left:0;font-size:14px}
+  #wall .bigrow{padding:12px 14px;margin-bottom:10px}
+  #wall .bigrow .src{font-size:9px}
+  #wall .bigrow .txt{font-size:19px}
+  #wall .scene{justify-content:flex-start;overflow-y:auto}
+  #wall .wcon{font-size:52px}
+  #wall .wcon-sub{font-size:13px}
+  #wall .whist{gap:6px}
+  #wall .navhint{left:16px;top:8px;font-size:9px}
+  #wall .wexit{right:12px;bottom:10px;font-size:9px;padding:6px 10px}
 }
 
 /* reduced motion */
@@ -781,6 +812,8 @@ body.wall #wall{display:flex;flex-direction:column}
   #view.in,.item.rise,.srow.fresh{animation:none}
   #boot .cur{animation:none}
   svg.world .hotring{animation:none;opacity:.7}
+  #nav button .badge.crit{animation:none}
+  #buildring .fg,svg.world circle.m{transition:none}
 }
 
 /* asset view responsive */

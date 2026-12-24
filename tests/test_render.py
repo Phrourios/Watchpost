@@ -327,5 +327,44 @@ class TestOpsecStatic(unittest.TestCase):
             self.assertNotIn(token, wall_block, token)
 
 
+class TestUiPolishStatic(unittest.TestCase):
+    """Lock the layout/craft fixes so a later edit cannot silently regress them."""
+
+    def test_rail_wrapper_and_railfoot(self):
+        shell = (REPO / "web" / "shell.html").read_text(encoding="utf-8")
+        # brand + nav + railfoot all live inside one #rail column wrapper so the
+        # footer is never auto-placed into a phantom grid cell (old railfoot bug).
+        self.assertIn('<div id="rail">', shell)
+        self.assertIn('<nav id="nav"', shell)
+        self.assertIn('<div id="railfoot">', shell)
+        self.assertLess(shell.index('<div id="rail">'), shell.index('<nav id="nav"'))
+        self.assertLess(shell.index('<nav id="nav"'), shell.index('<div id="railfoot">'))
+
+    def test_craft_rules(self):
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        # visible keyboard focus on every interactive control
+        self.assertIn(":focus-visible", css)
+        # tabular numerals on readouts and tables
+        self.assertIn("font-variant-numeric:tabular-nums", css)
+        # reduced-motion honoured
+        self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+        # desktop rail is a real flex column that never lets the page scroll
+        self.assertIn("#rail{grid-column:1;grid-row:1 / -1;display:flex", css)
+        # no blanket transition:all anywhere
+        self.assertNotIn("transition:all", css)
+        self.assertNotIn("transition: all", css)
+
+    def test_mobile_containment(self):
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        mob = css.split("@media (max-width:720px)", 1)[1]
+        # rail collapses to contents on mobile (single-column shell)
+        self.assertIn("#rail{display:contents}", mob)
+        # wide tables/cards scroll inside their panel, never the view
+        self.assertIn("#view .panel{overflow-x:auto}", mob)
+        # wall type scales down on mobile via classes (no inline font-size wins)
+        self.assertIn("#wall .wtop .big{font-size:30px}", mob)
+        self.assertIn("#wall .bigrow .txt{font-size:19px}", mob)
+
+
 if __name__ == "__main__":
     unittest.main()

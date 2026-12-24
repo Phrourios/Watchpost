@@ -2978,9 +2978,9 @@ function wallScenes(){
     () => el("div", { class: "scene" }, ...pub.map((i) => el("div", { class: "bigrow " + i.cat },
       el("div", { class: "src" }, i.src, " ", fmtWhen(i.ts), " ", i.cat.toUpperCase()),
       el("div", { class: "txt", text: i.title })))),
-    () => el("div", { class: "scene", style: "align-items:center" },
-      el("div", { style: "font-family:var(--sans);font-size:120px;font-weight:700;color:" + t.color, text: t.name }),
-      el("div", { style: "font-size:22px;color:var(--dim);letter-spacing:.2em", text: "THREATCON " + t.score.toFixed(1) + " / 10" }),
+    () => el("div", { class: "scene wcon-scene", style: "align-items:center" },
+      el("div", { class: "wcon", style: "color:" + t.color, text: t.name }),
+      el("div", { class: "wcon-sub", text: "THREATCON " + t.score.toFixed(1) + " / 10" }),
       ...qcardRows().slice(0, 3).map((c) => { c.style.width = "min(680px, 90%)"; return c; })),
     () => el("div", { class: "scene" }, ...feeds.map((f) => el("div", { class: "frow", style: "font-size:15px;padding:8px 0" },
       el("span", { class: "nm", text: f.name || "" }), traceSVG(f.pulls, 300, 14),
@@ -2990,8 +2990,8 @@ function wallScenes(){
       const cnt = (d) => ["news", "vuln", "scene", "raw"].reduce((s, c) =>
         s + ((hist[c] && typeof hist[c][d] === "number") ? hist[c][d] : 0), 0);
       const mx = Math.max(...days.map(cnt), 1);
-      return el("div", { class: "scene", style: "flex-direction:row;align-items:flex-end;gap:18px" },
-        ...days.map((d) => el("div", { style: "flex:1;text-align:center" },
+      return el("div", { class: "scene whist", style: "align-items:flex-end" },
+        ...days.map((d) => el("div", { class: "whist-col", style: "flex:1;text-align:center" },
           el("div", { style: "height:" + Math.round((cnt(d) / mx) * 300) + "px;background:var(--cyan);opacity:.75" }),
           el("div", { style: "font-size:12px;color:var(--dim);margin-top:6px", text: d === 0 ? "T" : "-" + d }))));
     },
