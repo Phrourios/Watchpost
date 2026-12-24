@@ -1,13 +1,13 @@
-id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
-acme-isp,Acme Transit ISP,vendor,5,Vendor Management,WAN,,https://acme-isp.example.invalid,isp|vendor,,seed
-build-01,Build Server 01,server,4,Platform Engineering,HQ Rack A,Debian 12|OpenSSH 9.6,build-01.example.invalid,build|ci,,seed
-cloud-backup,Offsite Backup Bucket,cloud,3,WPASSET-9c4e2b,Cloud Region A,,https://backup.example.invalid,backup|cloud,,seed
-edge-gw-01,Edge Gateway 01,network,5,Network Operations,HQ Edge,Edge Appliance 4.2,edge-gw-01.example.invalid,edge|perimeter,CVE-2026-11002,seed
-forgejo,Forgejo Source Control,application,4,Platform Engineering,HQ Rack B,Forgejo 9.0,https://forgejo.example.invalid,scm|development,,seed
-internal-app,Internal Portal,application,4,Business Systems,HQ Rack B,Internal Portal 3.1,https://portal.example.invalid,portal|internal,,seed
-internal-db,Internal Database,service,5,Platform Engineering,HQ Rack A,PostgreSQL 16,db.example.invalid,database|core,,seed
-isp-upstream,Upstream ISP Transport,network,5,Network Operations,WAN,,isp-upstream.example.invalid,wan|isp,,seed
-mail-relay,Mail Relay,server,3,Platform Engineering,HQ Rack A,Postfix 3.9,mail-relay.example.invalid,mail|smtp,,seed
-office-fiber,Office Fiber Circuit,network,5,Network Operations,HQ Edge,,office-fiber.example.invalid,wan|fiber,,seed
-office-power,Office Power Feed,facility,5,Facilities,HQ,,office-power.example.invalid,power|facility,,seed
-vpn-hub,VPN Hub,network,5,Network Operations,HQ Edge,Ivanti Secure Workspace 22.7,vpn-hub.example.invalid,vpn|remote-access,CVE-2026-12034,seed
+id,name,kind,criticality,owner,location,software,packages,cpes,indicators,tags,cves,asns,source
+acme-isp,Acme Transit ISP,vendor,5,Vendor Management,WAN,,,,https://acme-isp.example.invalid,isp|vendor,,,seed
+build-01,Build Server 01,server,4,Platform Engineering,HQ Rack A,Debian 12|OpenSSH 9.6,openssh-server|openssl,cpe:2.3:a:openssh:openssh:*:*:*:*:*:*:*:*,build-01.example.invalid,build|ci,,,seed
+cloud-backup,Offsite Backup Bucket,cloud,3,WPASSET-9c4e2b,Cloud Region A,,,,https://backup.example.invalid,backup|cloud,,,seed
+edge-gw-01,Edge Gateway 01,network,5,Network Operations,HQ Edge,Edge Appliance 4.2,,cpe:2.3:a:edge_vendor:edge_appliance:*:*:*:*:*:*:*:*,edge-gw-01.example.invalid,edge|perimeter,CVE-2026-11002,AS64512,seed
+forgejo,Forgejo Source Control,application,4,Platform Engineering,HQ Rack B,Forgejo 9.0,,,https://forgejo.example.invalid,scm|development,,,seed
+internal-app,Internal Portal,application,4,Business Systems,HQ Rack B,Internal Portal 3.1,,,https://portal.example.invalid,portal|internal,,,seed
+internal-db,Internal Database,service,5,Platform Engineering,HQ Rack A,PostgreSQL 16,postgresql|openssl,cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*|cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*,db.example.invalid,database|core,,,seed
+isp-upstream,Upstream ISP Transport,network,5,Network Operations,WAN,,,,isp-upstream.example.invalid,wan|isp,,AS64512,seed
+mail-relay,Mail Relay,server,3,Platform Engineering,HQ Rack A,Postfix 3.9,,,mail-relay.example.invalid,mail|smtp,,,seed
+office-fiber,Office Fiber Circuit,network,5,Network Operations,HQ Edge,,,,office-fiber.example.invalid,wan|fiber,,,seed
+office-power,Office Power Feed,facility,5,Facilities,HQ,,,,office-power.example.invalid,power|facility,,,seed
+vpn-hub,VPN Hub,network,5,Network Operations,HQ Edge,Ivanti Secure Workspace 22.7,ivanti-secure-workspace,cpe:2.3:a:ivanti:secure_workspace:*:*:*:*:*:*:*:*,vpn-hub.example.invalid,vpn|remote-access,CVE-2026-12034,,seed

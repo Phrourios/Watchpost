@@ -3,6 +3,7 @@ __pycache__/
 data/
 *.log
 .creds*
+.watchpost-demo/
 web/index.html
 web/wall.html
 config/federation/keys/

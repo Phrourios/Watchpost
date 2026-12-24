@@ -250,5 +250,121 @@ class TestRender(unittest.TestCase):
             self.assertNotIn(token, wall_block, token)
 
 
+class TestHitsStatic(unittest.TestCase):
+    def test_hits_view_static(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        for token in ("function normHitMatch(", "function normHitImpacted(",
+                      "function normHitBlast(", "function normHit(",
+                      "function normHitSummary(", "Array.isArray(WP.hits)",
+                      "WP.hit_summary", "function hitCard(", "function viewHits(",
+                      'hits: viewHits', '["hits", "HITS"', "hits: \"ASSET HITS\"",
+                      "NO HITS", "HITS", "KEV HITS", "MATCHED ASSETS",
+                      "CRITICAL AFFECTED", "MATCHED ASSETS", "BLAST RADIUS",
+                      "KEV // ", "hitSummary.kev", "hitsSorted.length", "NO HITS"):
+            self.assertIn(token, js, token)
+        for token in (".hits-kpis", ".hitslist", ".hit-card", ".hit-topline",
+                      ".hit-verdict", ".hit-blastsum", ".hit-headline", ".hit-meta",
+                      ".hit-matches", ".hit-match", ".hit-rule", ".hit-conf",
+                      ".hit-evidence", ".hit-blast", ".hit-impacted", ".hit-path",
+                      ".spof-mark"):
+            self.assertIn(token, css, token)
+
+    def test_hits_wall_boundary(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        wall_block = js.split("/* ---------------- wall ---------------- */", 1)[1].split(
+            "/* ---------------- export ---------------- */", 1)[0]
+        for token in ("hits", "hitSummary", "hitsSorted", "viewHits", "hitCard",
+                      "normHit", "hit_summary", "blast_radius", "is_kev"):
+            self.assertNotIn(token, wall_block, token)
+
+
+class TestOpsecStatic(unittest.TestCase):
+    def test_opsec_view_static(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        for token in ("function normExposureChange(", "function normExposureFinding(",
+                      "function normExposureDnsRow(", "function normExposureCtEntry(",
+                      "function normExposureCtRow(", "function normExposureHttpRow(",
+                      "function normExposureTlsRow(", "function normExposureAsnRow(",
+                      "function normExposureSummary(", "function normExposure(",
+                      "WP.exposure", "WP.exposure_summary",
+                      "function viewOpsec(", '["opsec", "OPSEC"',
+                      'opsec: "OPSEC EXPOSURE"', "opsec: viewOpsec",
+                      "OBSERVED // NO RISK SCORE", "feeds/exposure.json", "tools/exposure.py",
+                      "NO OPSEC CONFIG", "NO SNAPSHOT YET",
+                      "exposureSummary.findings",
+                      "exposureSummary.certs_expiring",
+                      "DNS / DOMAINS", "CERTIFICATE TRANSPARENTY", "HTTP ENDPOINTS",
+                      "CERTIFICATES", "ASN PREFIXES", "CAPPED // SHOWING",
+                      "INSECURE COOKIE", "NO RISK SCORE"):
+            self.assertIn(token, js, token)
+        # The OPSEC badge counts findings only: summary.findings already
+        # includes the certificate findings, so certs_expired is not added.
+        self.assertIn("const expFind = exposureSummary.findings;", js)
+        self.assertNotIn("exposureSummary.findings + exposureSummary.certs_expired", js)
+        for token in (".exposure-guard", ".exposure-guard .guard-badge",
+                      ".exposure-guard .guard-caveat", ".exposure-kpis", ".exp-list",
+                      ".exp-target-row", ".exp-target-lbl", ".exp-none", ".exp-card",
+                      ".exp-card-head", ".exp-card-name", ".exp-card-stat", ".exp-card-url",
+                      ".exp-card-error", ".exp-card-meta", ".exp-card-changes", ".exp-badge",
+                      ".exp-badge-row", ".exp-cert-status.ok", ".exp-cert-status.expiring",
+                      ".exp-cert-status.expired", ".exp-change", ".exp-change-level",
+                      ".exp-change-type", ".exp-change-target", ".exp-change-detail",
+                      ".exp-change-header", ".exp-finding", ".exp-finding-id", ".exp-rec",
+                      ".exp-rec-kind", ".exp-delta.add", ".exp-delta.del", ".exp-ct-list",
+                      ".exp-ct-entry", ".exp-ct-top", ".exp-ct-cn", ".exp-ct-meta",
+                      ".exp-hdr-wrap", ".exp-hdr-table", ".exp-hdr-name", ".exp-hdr-value",
+                      ".exp-prefixes", ".exp-fp"):
+            self.assertIn(token, css, token)
+
+    def test_opsec_wall_boundary(self):
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        wall_block = js.split("/* ---------------- wall ---------------- */", 1)[1].split(
+            "/* ---------------- export ---------------- */", 1)[0]
+        for token in ("exposure", "viewOpsec", "normExposure", "exposureSummary",
+                      "snapshot_id", "certs_expiring", "dns_changes"):
+            self.assertNotIn(token, wall_block, token)
+
+
+class TestUiPolishStatic(unittest.TestCase):
+    """Lock the layout/craft fixes so a later edit cannot silently regress them."""
+
+    def test_rail_wrapper_and_railfoot(self):
+        shell = (REPO / "web" / "shell.html").read_text(encoding="utf-8")
+        # brand + nav + railfoot all live inside one #rail column wrapper so the
+        # footer is never auto-placed into a phantom grid cell (old railfoot bug).
+        self.assertIn('<div id="rail">', shell)
+        self.assertIn('<nav id="nav"', shell)
+        self.assertIn('<div id="railfoot">', shell)
+        self.assertLess(shell.index('<div id="rail">'), shell.index('<nav id="nav"'))
+        self.assertLess(shell.index('<nav id="nav"'), shell.index('<div id="railfoot">'))
+
+    def test_craft_rules(self):
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        # visible keyboard focus on every interactive control
+        self.assertIn(":focus-visible", css)
+        # tabular numerals on readouts and tables
+        self.assertIn("font-variant-numeric:tabular-nums", css)
+        # reduced-motion honoured
+        self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+        # desktop rail is a real flex column that never lets the page scroll
+        self.assertIn("#rail{grid-column:1;grid-row:1 / -1;display:flex", css)
+        # no blanket transition:all anywhere
+        self.assertNotIn("transition:all", css)
+        self.assertNotIn("transition: all", css)
+
+    def test_mobile_containment(self):
+        css = (REPO / "web" / "app.css").read_text(encoding="utf-8")
+        mob = css.split("@media (max-width:720px)", 1)[1]
+        # rail collapses to contents on mobile (single-column shell)
+        self.assertIn("#rail{display:contents}", mob)
+        # wide tables/cards scroll inside their panel, never the view
+        self.assertIn("#view .panel{overflow-x:auto}", mob)
+        # wall type scales down on mobile via classes (no inline font-size wins)
+        self.assertIn("#wall .wtop .big{font-size:30px}", mob)
+        self.assertIn("#wall .bigrow .txt{font-size:19px}", mob)
+
+
 if __name__ == "__main__":
     unittest.main()

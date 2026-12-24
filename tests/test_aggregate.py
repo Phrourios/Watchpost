@@ -39,11 +39,13 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(set(board), {"schema", "generated_at", "node", "build", "items", "feeds",
                                           "services", "actors", "locations", "hist", "assets",
                                           "asset_edges", "correlations", "asset_summary",
-                                          "assessments", "consequence_summary", "attack_paths",
-                                          "attack_summary", "incidents", "incident_summary",
+                                          "assessments", "consequence_summary", "hits", "hit_summary",
+                                          "exposure", "exposure_summary",
+                                          "attack_paths", "attack_summary", "incidents", "incident_summary",
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
-                                          "backtest_summary", "calibration", "federation_status"})
+                                          "backtest_summary", "calibration", "federation_status",
+                                          "engagements", "engagement_summary"})
             self.assertEqual(board["schema"], 0)
             self.assertEqual(board["node"], "POST-01")
             self.assertTrue(any(i["priv"] for i in board["items"]))
@@ -59,6 +61,31 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(board["asset_summary"]["total"], len(board["assets"]))
             self.assertEqual(board["asset_summary"]["correlations"], len(board["correlations"]))
             self.assertTrue(any(i["matched_assets"] for i in board["items"]))
+            # Hits payload: every hit has matches and a blast radius, and the
+            # summary counts agree with the rows.
+            self.assertEqual(summary["hits"], len(board["hits"]))
+            self.assertEqual(board["hit_summary"]["total"], len(board["hits"]))
+            self.assertTrue(board["hits"])
+            correlated_event_ids = {
+                row["event_id"] for row in board["correlations"]
+            }
+            for hit in board["hits"]:
+                self.assertTrue(hit["matches"])
+                self.assertEqual(hit["matched_count"], len(hit["matches"]))
+                self.assertIn(hit["id"], correlated_event_ids)
+                blast = hit["blast_radius"]
+                self.assertGreaterEqual(blast["affected_count"], hit["matched_count"])
+                impacted_ids = {row["asset_id"] for row in blast["impacted"]}
+                matched_ids = {row["asset_id"] for row in hit["matches"]}
+                self.assertFalse(impacted_ids & matched_ids)
+            asset_by_id = {row["id"]: row for row in board["assets"]}
+            for row in board["assets"]:
+                self.assertIn("packages", row)
+                self.assertIn("cpes", row)
+                self.assertIn("asns", row)
+            self.assertIn("openssh-server", asset_by_id["build-01"]["packages"])
+            self.assertTrue(asset_by_id["build-01"]["cpes"])
+            self.assertEqual(asset_by_id["isp-upstream"]["asns"], ["AS64512"])
             for item in board["items"]:
                 self.assertEqual(item["classification"], "OBSERVED")
                 self.assertIsInstance(item["matched_assets"], list)
@@ -146,7 +173,10 @@ class TestAggregate(unittest.TestCase):
                         "memory", "memory_summary", "federation", "comparisons",
                         "corrections", "predictions", "backtest", "backtest_summary",
                         "calibration", "federation_status", "skipped_lookahead",
-                        "lead_minutes", "local_peer", "local_key_id", "key_ids"):
+                        "lead_minutes", "local_peer", "local_key_id", "key_ids",
+                        "engagements", "engagement_summary", "by_technique",
+                        "operations_with_missed", "coverage_fraction",
+                        "exposure", "exposure_summary", "snapshot_id", "certs_expiring"):
                 self.assertNotIn(f'"{key}"', wall_text)
             for asset in board["assets"]:
                 self.assertNotIn(asset["id"], wall_text)
@@ -260,6 +290,37 @@ class TestAggregate(unittest.TestCase):
             self.assertEqual(item["title"], "Hello")
             self.assertFalse(item["priv"])
             self.assertEqual(item["src"], "SEC NEWS WIRE")
+
+    def test_exposure_report_in_board(self):
+        from watchpost.exposure import save_snapshot
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "feeds").mkdir()
+            (root / "feeds" / "feeds.txt").write_text(
+                "news\tSEC NEWS WIRE\trss\thttps://example.invalid/f.xml\t15\n", encoding="utf-8")
+            (root / "feeds" / "checks.txt").write_text(
+                "web\tweb\tHTTP\thttps://example.invalid/\t5\n", encoding="utf-8")
+            (root / "feeds" / "actors.tsv").write_text("", encoding="utf-8")
+            (root / "feeds" / "exposure.json").write_text(json.dumps({
+                "domains": ["example.invalid"], "auto_probe": False}), encoding="utf-8")
+            copy_web(root)
+            saved = save_snapshot(root, {
+                "observed_at": NOW,
+                "dns": {"example.invalid": {
+                    "a": ["203.0.113.7"], "aaaa": [], "ptr": {}, "error": None}},
+            })
+            summary = build(root, now=NOW)
+            board = json.loads((root / "data" / "board.json").read_text())
+            wall_text = (root / "data" / "wall.json").read_text()
+            self.assertTrue(board["exposure"]["configured"])
+            self.assertEqual(board["exposure"]["snapshot_id"], saved["id"])
+            self.assertEqual(board["exposure_summary"], board["exposure"]["summary"])
+            self.assertEqual(board["exposure_summary"]["domains"], 1)
+            self.assertEqual(board["exposure"]["dns"]["example.invalid"]["a"], ["203.0.113.7"])
+            self.assertEqual(summary["exposure_changes"], 0)
+            self.assertEqual(summary["exposure_findings"], 0)
+            self.assertNotIn('"exposure"', wall_text)
+            self.assertNotIn('"exposure_summary"', wall_text)
 
 
 if __name__ == "__main__":

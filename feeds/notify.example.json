@@ -1,0 +1,37 @@
+{
+  "routes": [
+    {
+      "id": "ops-ntfy",
+      "kind": "ntfy",
+      "url_env": "WATCHPOST_NTFY_URL",
+      "token_env": "WATCHPOST_NTFY_TOKEN",
+      "events": ["new_kev_match", "asset_criticality_changed", "feed_silent"],
+      "enabled": true
+    },
+    {
+      "id": "ops-matrix",
+      "kind": "matrix",
+      "homeserver_env": "WATCHPOST_MATRIX_HOMESERVER",
+      "room_env": "WATCHPOST_MATRIX_ROOM",
+      "token_env": "WATCHPOST_MATRIX_TOKEN",
+      "events": ["new_kev_match", "asset_criticality_changed"],
+      "enabled": true
+    },
+    {
+      "id": "ops-discord",
+      "kind": "discord",
+      "url_env": "WATCHPOST_DISCORD_WEBHOOK",
+      "events": ["new_kev_match"],
+      "enabled": true
+    },
+    {
+      "id": "ops-slack",
+      "kind": "slack",
+      "url_env": "WATCHPOST_SLACK_WEBHOOK",
+      "events": ["feed_silent"],
+      "enabled": false
+    }
+  ],
+  "lookback_hours": 168,
+  "silent_minutes": 360
+}

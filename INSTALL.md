@@ -2,6 +2,24 @@
 
 Watchpost needs Python 3.11 or newer. Nothing else. No pip packages, no Node, no build step.
 
+## One-command demo
+
+```bash
+python3 board.py --demo
+```
+
+Builds a fresh synthetic board in `.watchpost-demo/`, starts a loopback server
+on `127.0.0.1`, prints the URL and the demo login, and prints a 5-minute
+guided tour derived from the board itself. Your repo feeds and data stay
+untouched: the demo copies the web shell into its own directory and seeds it
+with offline demo data. No network is needed. Ctrl-C stops the server.
+
+Options: `--no-serve` builds without starting the server, `--port 0` picks a
+free port, `--demo-dir PATH` builds somewhere other than `.watchpost-demo`,
+and `--now ISO` makes the build deterministic. The demo directory is
+git-ignored; delete it any time. The rest of this file covers the manual
+setup, timers and kiosk notes.
+
 ## Quick start
 
 ```bash
@@ -25,10 +43,11 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 | Path | Job |
 |---|---|
 | `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
-| `server.py` | loopback static server with basic auth, kiosk token and strict headers |
+| `server.py` | loopback static server with basic auth, kiosk token, strict headers and the read-only query API (`docs/QUERY-API.md`) |
 | `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
-| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, and `scenarios/*.json` |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, `exposure.json`, and `scenarios/*.json`, `engagements/*.json` |
+| `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -65,6 +84,42 @@ See `docs/INVENTORY.md` for the columns, validation rules, import modes and
 correlation and consequence assumptions. The asset inventory is operator-only:
 no asset fields enter `wall.json` or the wall page.
 
+## OPSEC exposure
+
+The exposure monitor observes your own infrastructure: DNS, certificate
+transparency entries, HTTP response headers, TLS certificates and announced
+ASN prefixes. The config lives in `feeds/exposure.json` and lists authorized
+or owned targets only. Collecting is the only step that touches the network;
+`board.py` analyzes stored snapshots.
+
+```bash
+python3 tools/exposure.py template                 # starter config on stdout
+python3 tools/exposure.py status --root .          # latest report, text or --json
+python3 tools/exposure.py collect --root .         # fetch and store a snapshot
+python3 tools/exposure.py collect --root . --dry-run   # fetch, store nothing
+python3 tools/exposure.py import --root . --file snapshot.json  # air-gapped import
+python3 board.py                                   # rebuild with the exposure report
+```
+
+The board diffs the newest snapshot against the previous one and shows the
+changes and header findings in the OPSEC view. There is no risk score and no
+accuracy claim. See `docs/EXPOSURE.md`.
+
+## Query CLI
+
+`bin/watchpost` answers "does this hit me" from the command line, reading
+`data/board.json` locally or a running server with `--url`:
+
+```bash
+./bin/watchpost query "kev matching prod"    # text search over hits
+./bin/watchpost asset edge-gw-01 --blast     # one asset report
+./bin/watchpost hits --kev --json            # KEV hits as JSON
+```
+
+Exit codes: 0 success, 1 query or server error, 2 argument misuse. Remote
+mode takes Basic auth from `WATCHPOST_USER` and `WATCHPOST_PASS`. Full
+reference: `docs/QUERY-API.md`.
+
 ## Attack paths and What-If
 
 Modeled attacker movement lives in `feeds/access.csv` (`from,to,technique,reason,source`
@@ -78,6 +133,23 @@ python3 tools/whatif.py --scenario feeds/scenarios/fiber-cut.json --json
 
 See `docs/CONSEQUENCE.md` for attack path semantics, compound incident grouping
 rules, scenario schema, intervention rules and limits.
+
+## Engagement journal
+
+Authorized operations live in `feeds/engagements/*.json`, one file per
+operation. Each file records the written authorization, the window, the target
+assets, the TTP uses tagged with ATT&CK technique ids and any fired detections.
+`board.py` scores every TTP use against the board and the ENGAGEMENTS view
+says plainly which uses Watchpost would have missed:
+
+```bash
+python3 tools/engagement.py list --root .
+python3 tools/engagement.py score edge-exercise --root .
+python3 tools/engagement.py template          # starter skeleton on stdout
+```
+
+See `docs/ENGAGEMENTS.md` for schema, validation, evidence rules, the score
+schema and the no-accuracy-claim caveat.
 
 ## Recovery, memory and federation
 
@@ -239,6 +311,34 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 ```
+
+Push notifications run after each board build. Chain them in one unit so the
+alerts always reflect the newest board:
+
+```ini
+# ~/.config/systemd/user/watchpost-notify.service
+[Unit]
+Description=Watchpost board build then alert push
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/board.py
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/tools/notify.py
+EnvironmentFile=%h/.config/watchpost/notify.env
+
+# ~/.config/systemd/user/watchpost-notify.timer
+[Unit]
+Description=Push Watchpost alerts every 15 minutes
+[Timer]
+OnCalendar=*:*/15
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+`notify.env` holds the webhook environment variables (see
+docs/NOTIFICATIONS.md). Keep it `chmod 600`; the file is a secret. If the
+board timer above already runs, drop the first `ExecStart` line from the
+notify unit instead of building twice.
 
 ## Tests
 

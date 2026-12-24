@@ -31,6 +31,22 @@ Licensed AGPL-3.0, Copyright 2026 Soteria Solutions LLC (see `LICENSE` and `NOTI
 
 ## Quick start
 
+### Try it in one command
+
+```bash
+python3 board.py --demo
+```
+
+Builds a fresh synthetic board in `.watchpost-demo/` (your repo feeds and data
+stay untouched), starts a loopback server on `127.0.0.1`, prints the URL and
+the demo login, and prints a 5-minute guided tour derived from the board
+itself. No network is needed. Ctrl-C stops the server; the demo directory is
+git-ignored and safe to delete. Options: `--no-serve` builds without starting
+the server, `--port 0` picks a free port, `--demo-dir PATH` builds somewhere
+else, and `--now ISO` makes the build deterministic.
+
+### Manual setup
+
 ```bash
 python3 tools/demo_data.py     # offline demo feeds and config
 python3 board.py               # build data/board.json, data/wall.json and the web pages
@@ -38,12 +54,18 @@ mkdir -p ~/.config/watchpost
 printf 'admin:pick-a-real-password\n' > ~/.config/watchpost/creds
 chmod 600 ~/.config/watchpost/creds
 WATCHPOST_CREDS=~/.config/watchpost/creds python3 server.py
+./bin/watchpost hits --kev      # or query the board from the CLI
 ```
 
 Open `http://127.0.0.1:8470`. Full setup, timer and kiosk notes: [INSTALL.md](INSTALL.md).
 
 ## Views
 
+<p align="center">
+  <img src="assets/screenshots/hits.png" alt="Watchpost hits view showing a KEV event matched to assets with its blast radius" width="32%">
+  <img src="assets/screenshots/opsec.png" alt="Watchpost OPSEC exposure view showing observed changes and findings" width="32%">
+  <img src="assets/screenshots/engagement.png" alt="Watchpost engagement journal showing TTP coverage and a missed technique" width="32%">
+</p>
 <p align="center">
   <img src="assets/screenshots/asset-graph.png" alt="Watchpost asset graph showing dependencies, single points of failure and correlated assets" width="49%">
   <img src="assets/screenshots/consequence.png" alt="Watchpost consequence view showing attack paths, target criticality and assumptions" width="49%">
@@ -70,7 +92,11 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
 - Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
-- Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest and Federation views (inbox, keys and peer status)
+- Push notifications for KEV matches, asset criticality changes and silent feeds through ntfy, Matrix, Discord or Slack webhooks, with per-route dedupe and retry state (`tools/notify.py`, `docs/NOTIFICATIONS.md`)
+- OPSEC exposure monitor: self-collected DNS, certificate transparency, HTTP header, TLS certificate and ASN prefix observations, diffed against the previous snapshot with fixed finding levels and no risk score; collector, air-gapped import and the OPSEC view (`tools/exposure.py`, `docs/EXPOSURE.md`)
+- Read-only query API for the Hits view, asset reports and text search over the board (`/api/v1/query`, `/api/v1/assets/<id>`, `/api/v1/hits`) and the `bin/watchpost` CLI that wraps them: `query`, `asset`, `hits`, local board or remote API with Basic auth from the environment (`docs/QUERY-API.md`)
+- Engagement journal with ATT&CK technique tagging and a detection backtest that keeps score and says plainly "would have missed this" (`tools/engagement.py`, `docs/ENGAGEMENTS.md`)
+- Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest, Engagement and Federation views (inbox, keys and peer status)
 - Timeline, 14-day trends, actors, feed health, service status, archive and wall mode
 - Collectors append raw JSONL and health lines; `board.py` upserts the normalized store and rebuilds the payloads and pages
 - Wall and kiosk payloads are built from an allowlist; private items and internal fields never enter them
@@ -89,14 +115,24 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox
 - `docs/FEDERATION-KEYS.md`: peer key registry, key lifecycle, key-id bundle authentication and key distribution
 - `docs/FEDERATION-TRANSPORT.md`: peer HTTP push and pull, loopback inbox endpoint and transport boundary
+- `docs/NOTIFICATIONS.md`: webhook routes, triggers, state, retries and notification security
+- `docs/ENGAGEMENTS.md`: engagement journal schema, authorization boundary, evidence rules, score schema and CLI
+- `docs/EXPOSURE.md`: OPSEC exposure monitor config, snapshot shape, analyzer rules, collector, CLI and air-gapped import
+- `docs/QUERY-API.md`: query, asset report and hits endpoints, auth, parameters, envelopes and error codes
 - `docs/GOALPOST-2026-12.md`: direction, living operational twin and consequence engine
 
 ## Status
 
-Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest and the OPSEC exposure monitor. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 
 ## License
 
 AGPL-3.0, Copyright 2026 Soteria Solutions LLC. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+## Origin
+
+Watchpost started as my personal reconnaissance board. It kept me updated on events worldwide and in my own lane.
+
+I built it for myself, then released it so others could have working pipelines and safety. The code is my own work. I did not build it from or fork it from any current public offering.

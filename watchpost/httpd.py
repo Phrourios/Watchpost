@@ -12,16 +12,28 @@ from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import federation, federation_keys, transport
 from .federation import FederationError
 from .federation_keys import KeyRingError
+from .query import (
+    ASSET_ID_RE,
+    LIMIT_MAX,
+    LIMIT_MIN,
+    QueryError,
+    asset_report,
+    list_hits,
+    load_board,
+    search_board,
+)
 from .render import script_hashes
 
 JSON_TYPE = "application/json; charset=utf-8"
 HTML_TYPE = "text/html; charset=utf-8"
 KIOSK_COOKIE = "wp_kiosk"
+API_SCHEMA = "watchpost-api/1"
+API_ASSET_PREFIX = "/api/v1/assets/"
 PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
 
@@ -315,6 +327,116 @@ class WatchpostHandler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def _api_error(self, status: int, error: str, message: str,
+                   extra: list[tuple[str, str]] | None = None) -> None:
+        body = json.dumps(
+            {"api": API_SCHEMA, "error": error, "message": message},
+            sort_keys=True).encode("utf-8")
+        self._respond(status, body, ctype=JSON_TYPE, extra=extra)
+
+    def _api_board(self):
+        try:
+            return load_board(self.server.root), None
+        except QueryError:
+            self._api_error(HTTPStatus.SERVICE_UNAVAILABLE, "board_unavailable",
+                            "board data unavailable")
+            return None
+
+    def _api(self, query_string: str, path: str) -> None:
+        # Basic auth only: the kiosk cookie must not grant API access.
+        if not self._basic_ok():
+            self._api_error(
+                HTTPStatus.UNAUTHORIZED, "unauthorized", "authentication required",
+                extra=[("WWW-Authenticate", 'Basic realm="Watchpost"')])
+            return
+        try:
+            if path == "/api/v1/query":
+                self._api_query(query_string)
+            elif path.startswith(API_ASSET_PREFIX):
+                self._api_asset(path[len(API_ASSET_PREFIX):])
+            elif path == "/api/v1/hits":
+                self._api_hits(query_string)
+            else:
+                self._api_error(HTTPStatus.NOT_FOUND, "not_found", "unknown endpoint")
+        except Exception:
+            # Never leak exception text, paths or stack traces.
+            self._api_error(HTTPStatus.SERVICE_UNAVAILABLE, "board_unavailable",
+                            "board data unavailable")
+
+    def _api_query(self, query_string: str) -> None:
+        params = parse_qs(query_string, keep_blank_values=True)
+        q_values = params.get("q") or []
+        q = q_values[0] if q_values else ""
+        if not q.strip():
+            self._api_error(HTTPStatus.BAD_REQUEST, "invalid_parameter", "q is required")
+            return
+        limit = self._api_limit(params, default=20)
+        if limit is None:
+            return
+        board, failed = self._api_board()
+        if failed:
+            return
+        try:
+            payload = search_board(board, q, limit=limit)
+        except QueryError:
+            self._api_error(HTTPStatus.BAD_REQUEST, "invalid_query", "invalid query")
+            return
+        self._api_json(payload)
+
+    def _api_limit(self, params, default: int):
+        raw = (params.get("limit") or [str(default)])[0]
+        try:
+            limit = int(raw)
+        except ValueError:
+            self._api_error(HTTPStatus.BAD_REQUEST, "invalid_parameter",
+                            "limit must be an integer")
+            return None
+        if not LIMIT_MIN <= limit <= LIMIT_MAX:
+            self._api_error(HTTPStatus.BAD_REQUEST, "invalid_parameter",
+                            f"limit must be {LIMIT_MIN}..{LIMIT_MAX}")
+            return None
+        return limit
+
+    def _api_asset(self, segment: str) -> None:
+        # Decode the URL segment and reject slashes, traversal and bad slugs.
+        asset_id = unquote(segment)
+        if not ASSET_ID_RE.fullmatch(asset_id):
+            self._api_error(HTTPStatus.NOT_FOUND, "not_found", "unknown asset")
+            return
+        board, failed = self._api_board()
+        if failed:
+            return
+        try:
+            payload = asset_report(board, asset_id)
+        except QueryError:
+            self._api_error(HTTPStatus.NOT_FOUND, "not_found", "unknown asset")
+            return
+        self._api_json(payload)
+
+    def _api_hits(self, query_string: str) -> None:
+        params = parse_qs(query_string, keep_blank_values=True)
+        kev_raw = (params.get("kev") or ["0"])[0].strip().lower()
+        if kev_raw in ("1", "true"):
+            kev_only = True
+        elif kev_raw in ("0", "false", ""):
+            kev_only = False
+        else:
+            self._api_error(HTTPStatus.BAD_REQUEST, "invalid_parameter",
+                            "kev must be 1, 0, true or false")
+            return
+        limit = self._api_limit(params, default=100)
+        if limit is None:
+            return
+        board, failed = self._api_board()
+        if failed:
+            return
+        payload = list_hits(board, kev_only=kev_only, limit=limit)
+        self._api_json(payload)
+
+    def _api_json(self, payload: dict) -> None:
+        body = json.dumps(payload, sort_keys=True).encode("utf-8")
+        self._respond(HTTPStatus.OK, body, ctype=JSON_TYPE)
+
     def _serve_file(self, path: Path, ctype: str, html: bool = False) -> None:
         try:
             data = path.read_bytes()
@@ -361,6 +483,10 @@ class WatchpostHandler(BaseHTTPRequestHandler):
                 self._unauthorized()
                 return
             self._serve_file(self.server.root / "data" / "board.json", JSON_TYPE)
+            return
+
+        if path == "/api/v1" or path.startswith("/api/v1/"):
+            self._api(parsed.query, path)
             return
 
         self._not_found()

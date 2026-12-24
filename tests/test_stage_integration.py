@@ -266,7 +266,7 @@ class TestStageIntegration(unittest.TestCase):
             self.assertIs(bts["accuracy_claim"], False)
             self.assertEqual(bts["as_of"], NOW)
             self.assertEqual(bts["asset_counts"], {
-                "true_positive": 9, "false_positive": 0, "false_negative": 1})
+                "true_positive": 11, "false_positive": 0, "false_negative": 1})
             self.assertEqual(bts["lead_minutes"], {"min": 30, "median": 35.0, "max": 40})
             bt_comps = {row["outcome_id"]: row for row in bt["comparisons"]}
             self.assertEqual(bt_comps["OUT-DEMO-001"]["status"], "mismatch")

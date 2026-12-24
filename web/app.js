@@ -107,6 +107,78 @@ function normImpact(i){
     criticality: clampInt(i.criticality, 0, 5, 0),
   };
 }
+function normHitMatch(m){
+  if (!isObj(m)) return null;
+  const assetId = strOr(m.asset_id, "");
+  if (!assetId) return null;
+  return {
+    asset_id: assetId,
+    name: strOr(m.name, ""),
+    kind: strOr(m.kind, ""),
+    criticality: clampInt(m.criticality, 0, 5, 0),
+    owner: strOr(m.owner, ""),
+    location: strOr(m.location, ""),
+    tags: strList(m.tags),
+    rule: strOr(m.rule, ""),
+    confidence: clamp01(m.confidence),
+    evidence: strOr(m.evidence, ""),
+    impact_count: clampInt(m.impact_count, 0, 9999, 0),
+  };
+}
+function normHitImpacted(row){
+  if (!isObj(row)) return null;
+  const assetId = strOr(row.asset_id, "");
+  if (!assetId) return null;
+  return {
+    asset_id: assetId,
+    depth: clampInt(row.depth, 0, 99, 0),
+    criticality: clampInt(row.criticality, 0, 5, 0),
+    path: strList(row.path),
+    via: strList(row.via),
+  };
+}
+function normHitBlast(b){
+  const raw = isObj(b) ? b : {};
+  return {
+    affected_count: clampInt(raw.affected_count, 0, 99999, 0),
+    critical_affected: clampInt(raw.critical_affected, 0, 99999, 0),
+    max_depth: clampInt(raw.max_depth, 0, 99, 0),
+    impacted: Array.isArray(raw.impacted) ? raw.impacted.map(normHitImpacted).filter(Boolean) : [],
+    spofs: strList(raw.spofs),
+  };
+}
+function normHit(h){
+  if (!isObj(h)) return null;
+  const id = strOr(h.id, "");
+  if (!id) return null;
+  return {
+    id,
+    title: strOr(h.title, ""),
+    ts: msNum(h.ts),
+    category: normCat(h.category),
+    source: strOr(h.source, ""),
+    hot: numOr(h.hot, 0),
+    tags: strList(h.tags),
+    entities: strList(h.entities),
+    matched_count: clampInt(h.matched_count, 0, 9999, 0),
+    is_kev: h.is_kev === true,
+    matches: Array.isArray(h.matches) ? h.matches.map(normHitMatch).filter(Boolean) : [],
+    blast_radius: normHitBlast(h.blast_radius),
+    headline: strOr(h.headline, ""),
+  };
+}
+function normHitSummary(s){
+  const raw = isObj(s) ? s : {};
+  return {
+    total: clampInt(raw.total, 0, 999999, 0),
+    kev: clampInt(raw.kev, 0, 999999, 0),
+    matched_assets: clampInt(raw.matched_assets, 0, 999999, 0),
+    critical_assets: clampInt(raw.critical_assets, 0, 999999, 0),
+    affected_assets: clampInt(raw.affected_assets, 0, 999999, 0),
+    top_event_id: strOr(raw.top_event_id, ""),
+    top_title: strOr(raw.top_title, ""),
+  };
+}
 function normAsset(a){
   if (!a || typeof a !== "object") return null;
   const id = strOr(a.id, "");
@@ -120,6 +192,9 @@ function normAsset(a){
     owner: strOr(a.owner, ""),
     location: strOr(a.location, ""),
     software: strList(a.software),
+    packages: strList(a.packages),
+    cpes: strList(a.cpes),
+    asns: strList(a.asns),
     indicators: strList(a.indicators),
     tags: strList(a.tags),
     cves: strList(a.cves),
@@ -629,6 +704,14 @@ const assetSummary = (() => {
 })();
 const assetById = new Map(assets.map((a) => [a.id, a]));
 const assetName = (id) => { const a = assetById.get(id); return a ? a.name : (id || "?"); };
+const hitsSorted = ((WP && Array.isArray(WP.hits) ? WP.hits : []).map(normHit).filter(Boolean))
+  .sort((a, b) =>
+    (a.is_kev === b.is_kev ? 0 : (a.is_kev ? -1 : 1)) ||
+    b.blast_radius.critical_affected - a.blast_radius.critical_affected ||
+    b.blast_radius.affected_count - a.blast_radius.affected_count ||
+    b.hot - a.hot ||
+    a.id.localeCompare(b.id));
+const hitSummary = normHitSummary(WP ? WP.hit_summary : null);
 const attackPaths = ((WP && Array.isArray(WP.attack_paths)) ? WP.attack_paths : []).map(normAttackPath).filter(Boolean);
 const attackSummary = (() => {
   const raw = (WP && isObj(WP.attack_summary)) ? WP.attack_summary : {};
@@ -745,6 +828,271 @@ const calibrationRaw = (WP && isObj(WP.calibration)) ? WP.calibration :
   (isObj(backtestRaw.calibration) ? backtestRaw.calibration : {});
 const calibration = normCalibration(calibrationRaw);
 const federationStatus = normFederationStatus(WP ? WP.federation_status : null);
+
+/* ---------------- engagement journal ---------------- */
+function normEngEvidence(ev){
+  if (!isObj(ev)) return null;
+  const type = strOr(ev.type, "");
+  if (type === "observed_event"){
+    return { type, classification: "OBSERVED", event_id: strOr(ev.event_id, ""),
+      title: strOr(ev.title, ""), ts: strOr(ev.ts, ""), rule: strOr(ev.rule, ""),
+      confidence: clamp01(ev.confidence), evidence: strOr(ev.evidence, "") };
+  }
+  if (type === "modeled_path"){
+    return { type, classification: "SIMULATED", entry: strOr(ev.entry, ""),
+      target: strOr(ev.target, ""), path: strList(ev.path),
+      depth: clampInt(ev.depth, 0, 99, 0), techniques: strList(ev.techniques) };
+  }
+  if (type === "verified_fired"){
+    return { type, classification: "OBSERVED", event_id: strOr(ev.event_id, ""),
+      title: strOr(ev.title, ""), at: strOr(ev.at, ""), note: strOr(ev.note, "") };
+  }
+  return null;
+}
+function normEngTtp(row){
+  if (!isObj(row)) return null;
+  const technique = strOr(row.technique, "").trim().toUpperCase();
+  if (!technique) return null;
+  const status = row.status === "covered" ? "covered" : (row.status === "missed" ? "missed" : "");
+  const missed = status === "missed" || (status !== "covered" && row.would_have_missed === true);
+  const cls = strOr(row.classification, "").trim().toUpperCase();
+  return {
+    technique,
+    name: strOr(row.name, ""),
+    target: strOr(row.target, ""),
+    used_at: strOr(row.used_at, ""),
+    description: strOr(row.description, ""),
+    status: missed ? "missed" : "covered",
+    classification: ["OBSERVED", "SIMULATED", "NONE"].includes(cls) ? cls : "NONE",
+    evidence: Array.isArray(row.evidence) ? row.evidence.map(normEngEvidence).filter(Boolean) : [],
+    would_have_missed: missed,
+    miss_reason: strOr(row.miss_reason, ""),
+  };
+}
+function normEngFired(row){
+  if (!isObj(row)) return null;
+  return {
+    technique: strOr(row.technique, "").trim().toUpperCase(),
+    target: strOr(row.target, ""),
+    at: strOr(row.at, ""),
+    event_id: strOr(row.event_id, ""),
+    source: strOr(row.source, ""),
+    note: strOr(row.note, ""),
+    verified: row.verified === true,
+    matched_ttp_indexes: Array.isArray(row.matched_ttp_indexes)
+      ? row.matched_ttp_indexes.map((x) => intOr(x, 0)) : [],
+    verification_reason: strOr(row.verification_reason, ""),
+  };
+}
+function normEngagement(row){
+  if (!isObj(row)) return null;
+  const id = strOr(row.id, "");
+  if (!id) return null;
+  const raw = isObj(row.score) ? row.score : {};
+  const status = strOr(row.status, "");
+  return {
+    id,
+    name: strOr(row.name, "") || id,
+    status: ["planned", "active", "closed"].includes(status) ? status : "planned",
+    authorization: strOr(row.authorization, ""),
+    started_at: strOr(row.started_at, ""),
+    ended_at: strOr(row.ended_at, ""),
+    targets: strList(row.targets),
+    notes: strOr(row.notes, ""),
+    ttps: Array.isArray(row.ttps) ? row.ttps.map(normEngTtp).filter(Boolean) : [],
+    fired: Array.isArray(row.fired) ? row.fired.map(normEngFired).filter(Boolean) : [],
+    score: {
+      ttp_uses: clampInt(raw.ttp_uses, 0, 99999, 0),
+      covered: clampInt(raw.covered, 0, 99999, 0),
+      missed: clampInt(raw.missed, 0, 99999, 0),
+      coverage_fraction: typeof raw.coverage_fraction === "number" && isFinite(raw.coverage_fraction)
+        ? raw.coverage_fraction : null,
+      fired_recorded: clampInt(raw.fired_recorded, 0, 99999, 0),
+      fired_verified: clampInt(raw.fired_verified, 0, 99999, 0),
+      fired_unverified: clampInt(raw.fired_unverified, 0, 99999, 0),
+      accuracy_claim: raw.accuracy_claim === true,
+      caveat: strOr(raw.caveat, ""),
+    },
+    headline: strOr(row.headline, ""),
+  };
+}
+function normEngagementSummary(s){
+  const raw = isObj(s) ? s : {};
+  return {
+    operations: clampInt(raw.operations, 0, 99999, 0),
+    ttp_uses: clampInt(raw.ttp_uses, 0, 99999, 0),
+    covered: clampInt(raw.covered, 0, 99999, 0),
+    missed: clampInt(raw.missed, 0, 99999, 0),
+    coverage_fraction: typeof raw.coverage_fraction === "number" && isFinite(raw.coverage_fraction)
+      ? raw.coverage_fraction : null,
+    by_technique: Array.isArray(raw.by_technique) ? raw.by_technique.filter(isObj).map((row) => ({
+      technique: strOr(row.technique, "").trim().toUpperCase(),
+      uses: clampInt(row.uses, 0, 99999, 0),
+      covered: clampInt(row.covered, 0, 99999, 0),
+      missed: clampInt(row.missed, 0, 99999, 0),
+    })).filter((row) => row.technique) : [],
+    fired_recorded: clampInt(raw.fired_recorded, 0, 99999, 0),
+    fired_verified: clampInt(raw.fired_verified, 0, 99999, 0),
+    fired_unverified: clampInt(raw.fired_unverified, 0, 99999, 0),
+    operations_with_missed: clampInt(raw.operations_with_missed, 0, 99999, 0),
+    accuracy_claim: raw.accuracy_claim === true,
+    caveat: strOr(raw.caveat, ""),
+  };
+}
+const engagements = ((WP && Array.isArray(WP.engagements)) ? WP.engagements : [])
+  .map(normEngagement).filter(Boolean);
+const engagementSummary = normEngagementSummary(WP ? WP.engagement_summary : null);
+
+/* ---------------- opsec exposure normalization ---------------- */
+function normExposureChange(row){
+  if (!isObj(row)) return null;
+  return {
+    type: strOr(row.type, ""),
+    level: strOr(row.level, "info"),
+    target: strOr(row.target, ""),
+    detail: strOr(row.detail, ""),
+    header: strOr(row.header, ""),
+    before: typeof row.before === "string" ? row.before : null,
+    after: typeof row.after === "string" ? row.after : null,
+  };
+}
+function normExposureFinding(row){
+  if (!isObj(row)) return null;
+  return {
+    id: strOr(row.id, ""),
+    level: strOr(row.level, "info"),
+    target: strOr(row.target, ""),
+    detail: strOr(row.detail, ""),
+  };
+}
+function normExposureDnsRow(raw){
+  const row = isObj(raw) ? raw : {};
+  const ch = isObj(row.changes) ? row.changes : {};
+  const side = (k) => {
+    const s = isObj(ch[k]) ? ch[k] : {};
+    return { added: strList(s.added), removed: strList(s.removed) };
+  };
+  const ptr = {};
+  if (isObj(row.ptr)) for (const [k, val] of Object.entries(row.ptr)) ptr[String(k)] = strOr(val, "");
+  return {
+    a: strList(row.a),
+    aaaa: strList(row.aaaa),
+    ptr,
+    error: strOr(row.error, "") || null,
+    changes: { a: side("a"), aaaa: side("aaaa"), ptr: side("ptr") },
+  };
+}
+function normExposureCtEntry(raw){
+  const row = isObj(raw) ? raw : {};
+  return {
+    id: strOr(row.id, ""),
+    common_name: strOr(row.common_name, ""),
+    name_value: strList(row.name_value),
+    issuer_name: strOr(row.issuer_name, ""),
+    not_before: strOr(row.not_before, "") || null,
+    not_after: strOr(row.not_after, "") || null,
+    new: row.new === true,
+  };
+}
+function normExposureCtRow(raw){
+  const row = isObj(raw) ? raw : {};
+  return {
+    entries: (Array.isArray(row.entries) ? row.entries : []).map(normExposureCtEntry),
+    count: intOr(row.count, 0),
+    new_count: intOr(row.new_count, 0),
+    removed: strList(row.removed),
+    error: strOr(row.error, "") || null,
+  };
+}
+function normExposureHttpRow(raw){
+  const row = isObj(raw) ? raw : {};
+  const headers = {};
+  if (isObj(row.headers)) for (const [k, val] of Object.entries(row.headers))
+    if (typeof val === "string") headers[String(k)] = val;
+  return {
+    url: strOr(row.url, ""),
+    status: numOr(row.status, null),
+    headers,
+    set_cookie_insecure: row.set_cookie_insecure === true,
+    error: strOr(row.error, "") || null,
+    findings: (Array.isArray(row.findings) ? row.findings : []).map(normExposureFinding).filter(Boolean),
+    changes: (Array.isArray(row.changes) ? row.changes : []).map(normExposureChange).filter(Boolean),
+  };
+}
+function normExposureTlsRow(raw){
+  const row = isObj(raw) ? raw : {};
+  const status = ["ok", "expiring", "expired", "error"].includes(row.status) ? row.status : "error";
+  return {
+    host: strOr(row.host, ""),
+    port: numOr(row.port, null),
+    fingerprint: strOr(row.fingerprint, ""),
+    subject: strOr(row.subject, ""),
+    issuer: strOr(row.issuer, ""),
+    not_before: strOr(row.not_before, "") || null,
+    not_after: strOr(row.not_after, "") || null,
+    days_remaining: numOr(row.days_remaining, null),
+    error: strOr(row.error, "") || null,
+    previous_status: strOr(row.previous_status, "") || null,
+    status_changed: row.status_changed === true,
+    status,
+    findings: (Array.isArray(row.findings) ? row.findings : []).map(normExposureFinding).filter(Boolean),
+  };
+}
+function normExposureAsnRow(raw){
+  const row = isObj(raw) ? raw : {};
+  const ch = isObj(row.changes) ? row.changes : {};
+  return {
+    prefixes: strList(row.prefixes),
+    error: strOr(row.error, "") || null,
+    changes: { added: strList(ch.added), removed: strList(ch.removed) },
+  };
+}
+function normExposureSummary(raw){
+  const s = isObj(raw) ? raw : {};
+  return {
+    targets: intOr(s.targets, 0), domains: intOr(s.domains, 0), ips: intOr(s.ips, 0),
+    asns: intOr(s.asns, 0), endpoints: intOr(s.endpoints, 0), certs: intOr(s.certs, 0),
+    ct_entries: intOr(s.ct_entries, 0), new_ct: intOr(s.new_ct, 0),
+    dns_changes: intOr(s.dns_changes, 0), header_changes: intOr(s.header_changes, 0),
+    certs_ok: intOr(s.certs_ok, 0), certs_expiring: intOr(s.certs_expiring, 0),
+    certs_expired: intOr(s.certs_expired, 0), certs_error: intOr(s.certs_error, 0),
+    asn_changes: intOr(s.asn_changes, 0), changes: intOr(s.changes, 0),
+    findings: intOr(s.findings, 0), errors: intOr(s.errors, 0),
+  };
+}
+function exposureSectionMap(raw, normalize){
+  const out = {};
+  if (isObj(raw)) for (const [k, val] of Object.entries(raw))
+    if (isObj(val)) out[String(k)] = normalize(val);
+  return out;
+}
+function normExposure(raw, summaryRaw){
+  const rep = isObj(raw) ? raw : {};
+  const tg = isObj(rep.targets) ? rep.targets : {};
+  return {
+    configured: rep.configured === true,
+    api: strOr(rep.api, ""),
+    generated_at: strOr(rep.generated_at, ""),
+    snapshot_id: strOr(rep.snapshot_id, ""),
+    snapshot_at: strOr(rep.snapshot_at, ""),
+    targets: {
+      domains: strList(tg.domains), ips: strList(tg.ips), asns: strList(tg.asns),
+      certs: strList(tg.certs), endpoints: strList(tg.endpoints),
+    },
+    dns: exposureSectionMap(rep.dns, normExposureDnsRow),
+    ct: exposureSectionMap(rep.ct, normExposureCtRow),
+    http: exposureSectionMap(rep.http, normExposureHttpRow),
+    tls: exposureSectionMap(rep.tls, normExposureTlsRow),
+    asn: exposureSectionMap(rep.asn, normExposureAsnRow),
+    changes: (Array.isArray(rep.changes) ? rep.changes : []).map(normExposureChange).filter(Boolean),
+    findings: (Array.isArray(rep.findings) ? rep.findings : []).map(normExposureFinding).filter(Boolean),
+    summary: normExposureSummary(isObj(rep.summary) ? rep.summary : summaryRaw),
+    caveat: strOr(rep.caveat, ""),
+  };
+}
+const exposure = normExposure(WP && isObj(WP.exposure) ? WP.exposure : null,
+  WP && isObj(WP.exposure_summary) ? WP.exposure_summary : null);
+const exposureSummary = exposure.summary;
 
 
 /* ---------------- state ---------------- */
@@ -1365,6 +1713,9 @@ function assetCard(a){
         state.assetSel === a.id ? "CLEAR" : "FOCUS")),
     meta.length ? el("div", { class: "asset-meta" }, ...meta) : null,
     a.software.length ? row("SOFTWARE", chips(a.software)) : null,
+    a.packages.length ? row("PACKAGES", chips(a.packages)) : null,
+    a.cpes.length ? row("CPES", chips(a.cpes)) : null,
+    a.asns.length ? row("ASNS", chips(a.asns)) : null,
     a.cves.length ? row("CVES", chips(a.cves, "cve")) : null,
     a.indicators.length ? row("INDICATORS", chips(a.indicators)) : null,
     a.tags.length ? row("TAGS", chips(a.tags)) : null,
@@ -1505,6 +1856,284 @@ function viewAssets(v){
   if (selCard && typeof selCard.scrollIntoView === "function"){
     try { selCard.scrollIntoView({ block: "center" }); } catch (e) {}
   }
+}
+
+/* ---------------- hits ---------------- */
+function hitCard(hit){
+  const matchCount = hit.matches.length;
+  const top = (hit.is_kev ? "KEV // " : "") + "MATCHES " + matchCount +
+    (matchCount === 1 ? " ASSET" : " ASSETS");
+  const meta = [];
+  if (hit.source) meta.push(el("span", {}, "SRC ", el("b", { text: hit.source })));
+  meta.push(el("span", {}, "WHEN ", el("b", { text: fmtWhen(hit.ts) })));
+  if (hit.hot) meta.push(el("span", {}, "HOT ", el("b", { text: String(hit.hot) })));
+  if (hit.category) meta.push(el("span", { class: "tag cat-" + hit.category, text: hit.category.toUpperCase() }));
+  for (const t of hit.tags.slice(0, 6)) meta.push(el("span", { class: "tag", text: t }));
+  const matchRows = hit.matches.map((m) => el("div", { class: "hit-match" },
+    assetChip(m.asset_id),
+    el("span", { class: "hit-rule", text: m.rule }),
+    el("span", { class: "hit-conf " + (m.confidence >= 0.85 ? "crit" : m.confidence >= 0.7 ? "warn" : ""),
+      text: Math.round(m.confidence * 100) + "%" }),
+    el("span", { class: "hit-evidence", text: m.evidence }),
+    m.impact_count ? el("span", { class: "hit-impact", text: "impact " + m.impact_count }) : null));
+  const blast = hit.blast_radius;
+  const impactedRows = blast.impacted.map((row) => el("div", { class: "hit-impacted" },
+    assetChip(row.asset_id),
+    el("span", { class: "hit-depth", text: "depth " + row.depth }),
+    el("span", { class: "hit-crit " + (row.criticality >= 4 ? "crit" : ""), text: "crit " + row.criticality }),
+    row.path.length ? el("span", { class: "hit-path", text: row.path.map(assetName).join(" > ") }) : null,
+    blast.spofs.indexOf(row.asset_id) >= 0 ? el("span", { class: "spof-mark", text: "SPOF" }) : null));
+  return el("div", { class: "hit-card" + (hit.is_kev ? " kev" : "") },
+    el("div", { class: "hit-topline" },
+      el("span", { class: "hit-verdict", text: top }),
+      el("span", { class: "hit-blastsum", text: "BLAST " + blast.affected_count +
+        " / CRIT " + blast.critical_affected + " / DEPTH " + blast.max_depth })),
+    el("div", { class: "hit-title" }, el("b", { text: hit.title || hit.id }),
+      " ", el("span", { class: "hit-id", text: hit.id })),
+    hit.headline ? el("div", { class: "hit-headline", text: hit.headline }) : null,
+    meta.length ? el("div", { class: "hit-meta" }, ...meta) : null,
+    el("div", { class: "hit-section" },
+      el("span", { class: "kindlabel", text: "MATCHED ASSETS" }),
+      el("div", { class: "hit-matches" }, ...matchRows)),
+    el("div", { class: "hit-section" },
+      el("span", { class: "kindlabel", text: "BLAST RADIUS" }),
+      blast.impacted.length ? el("div", { class: "hit-blast" }, ...impactedRows) :
+        el("div", { class: "hint", text: "NO ADDITIONAL IMPACT BEYOND MATCHED ASSETS" })));
+}
+function viewHits(v){
+  const kcell = (k, val, cls, sub) => el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  v.append(el("div", { class: "kpis hits-kpis" },
+    kcell("HITS", String(hitsSorted.length), hitsSorted.length ? "warn" : "", "events matching assets"),
+    kcell("KEV HITS", String(hitSummary.kev), hitSummary.kev ? "crit" : "", "known exploited"),
+    kcell("MATCHED ASSETS", String(hitSummary.matched_assets), hitSummary.matched_assets ? "warn" : "", "distinct assets matched"),
+    kcell("CRITICAL AFFECTED", String(hitSummary.critical_assets), hitSummary.critical_assets ? "crit" : "", "criticality 4-5 in blast radius")));
+  if (!hitsSorted.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "HITS", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO HITS" }),
+        el("div", { class: "empty-sub", text: "No correlated events. Add feeds/assets.csv with packages, cpes and asns, then run board.py to match intel against the asset graph." }))));
+    return;
+  }
+  const cards = hitsSorted.map(hitCard);
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "INTEL MATCHES",
+      el("span", { class: "r", text: hitsSorted.length + " EVENTS / " + hitSummary.affected_assets + " AFFECTED" })),
+    el("div", { class: "pad hitslist" }, ...cards)));
+}
+
+/* ---------------- opsec exposure ---------------- */
+function exposureLevelCls(level){
+  return level === "critical" ? "crit" : (level === "warning" ? "warn" : "info");
+}
+function exposureGuardBanner(){
+  return el("div", { class: "panel exposure-guard", role: "note" },
+    el("span", { class: "guard-badge", text: "OBSERVED // NO RISK SCORE" }),
+    el("span", { class: "guard-caveat",
+      text: exposure.caveat || "Observed exposure signals from stored snapshots. No risk score is computed." }));
+}
+function exposureKpi(k, val, cls, sub){
+  return el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+}
+function exposureTargetChips(){
+  const groups = [["DOMAINS", exposure.targets.domains], ["IPS", exposure.targets.ips],
+    ["ASNS", exposure.targets.asns], ["CERTS", exposure.targets.certs],
+    ["ENDPOINTS", exposure.targets.endpoints]];
+  return groups.map(([label, vals]) => el("div", { class: "exp-target-row" },
+    el("span", { class: "exp-target-lbl", text: label }),
+    vals.length ? vals.map((val) => el("span", { class: "tag", text: val }))
+      : el("span", { class: "exp-none", text: "NONE" })));
+}
+function exposureChangeRow(row){
+  return el("div", { class: "exp-change " + exposureLevelCls(row.level) },
+    el("span", { class: "exp-change-level", text: row.level.toUpperCase() }),
+    el("span", { class: "exp-change-type", text: (row.type || "change").toUpperCase() }),
+    el("span", { class: "exp-change-target", text: row.target }),
+    el("span", { class: "exp-change-detail", text: row.detail }),
+    row.header ? el("span", { class: "exp-change-header", text: row.header + ": " +
+      (row.before === null ? "(none)" : row.before) + " -> " +
+      (row.after === null ? "(none)" : row.after) }) : null);
+}
+function exposureFindingRow(row){
+  return el("div", { class: "exp-finding " + exposureLevelCls(row.level) },
+    el("span", { class: "exp-change-level", text: row.level.toUpperCase() }),
+    el("span", { class: "exp-change-target", text: row.target }),
+    el("span", { class: "exp-finding-id", text: row.id }),
+    el("span", { class: "exp-change-detail", text: row.detail }));
+}
+function exposureDnsCard(domain, row){
+  const lines = [];
+  if (row.a.length) lines.push(el("div", { class: "exp-rec" },
+    el("span", { class: "exp-rec-kind", text: "A" }), el("span", { text: row.a.join(", ") })));
+  if (row.aaaa.length) lines.push(el("div", { class: "exp-rec" },
+    el("span", { class: "exp-rec-kind", text: "AAAA" }), el("span", { text: row.aaaa.join(", ") })));
+  const ptrEntries = Object.entries(row.ptr);
+  if (ptrEntries.length) lines.push(el("div", { class: "exp-rec" },
+    el("span", { class: "exp-rec-kind", text: "PTR" }),
+    el("span", { text: ptrEntries.map(([ip, name]) => ip + " -> " + (name || "(no name)")).join(", ") })));
+  const deltas = [];
+  for (const kind of ["a", "aaaa", "ptr"]){
+    for (const addr of row.changes[kind].added) deltas.push(el("span", { class: "exp-delta add", text: "+ " + kind.toUpperCase() + " " + addr }));
+    for (const addr of row.changes[kind].removed) deltas.push(el("span", { class: "exp-delta del", text: "- " + kind.toUpperCase() + " " + addr }));
+  }
+  return el("div", { class: "exp-card" + (row.error ? " err" : "") },
+    el("div", { class: "exp-card-head" },
+      el("span", { class: "exp-card-name", text: domain }),
+      row.error ? el("span", { class: "exp-badge err", text: "ERROR" }) : null),
+    row.error ? el("div", { class: "exp-card-error", text: row.error }) : null,
+    ...(lines.length ? lines : [el("div", { class: "exp-none", text: "NO RECORDS" })]),
+    deltas.length ? el("div", { class: "exp-card-changes" }, ...deltas) : null);
+}
+function exposureCtCard(domain, row){
+  const entries = row.entries.map((entry) => el("div", { class: "exp-ct-entry" + (entry.new ? " new" : "") },
+    el("div", { class: "exp-ct-top" },
+      el("span", { class: "exp-ct-cn", text: entry.common_name || "(no CN)" }),
+      entry.new ? el("span", { class: "exp-badge new", text: "NEW" }) : null),
+    el("div", { class: "exp-ct-meta" },
+      el("span", { text: "NAMES " + (entry.name_value.length ? entry.name_value.join(", ") : "(none)") }),
+      el("span", { text: "ISSUER " + (entry.issuer_name || "(none)") }),
+      el("span", { text: "NOT_AFTER " + (entry.not_after || "(unknown)") }))));
+  const capped = row.count > row.entries.length;
+  return el("div", { class: "exp-card" + (row.error ? " err" : "") },
+    el("div", { class: "exp-card-head" },
+      el("span", { class: "exp-card-name", text: domain }),
+      el("span", { class: "exp-card-stat", text: "COUNT " + row.count + " / NEW " + row.new_count }),
+      capped ? el("span", { class: "exp-card-stat", text: "CAPPED // SHOWING " + row.entries.length }) : null,
+      row.error ? el("span", { class: "exp-badge err", text: "ERROR" }) : null),
+    row.error ? el("div", { class: "exp-card-error", text: row.error }) : null,
+    row.removed.length ? el("div", { class: "exp-card-changes" },
+      ...row.removed.map((id) => el("span", { class: "exp-delta del", text: "-CT " + id }))) : null,
+    entries.length ? el("div", { class: "exp-ct-list" }, ...entries)
+      : (row.error ? null : el("div", { class: "exp-none", text: "NO CT ENTRIES" })));
+}
+function exposureHttpCard(endpointId, row){
+  const findings = row.findings.map((f) => el("span", { class: "exp-badge " + exposureLevelCls(f.level), text: f.id }));
+  const changes = row.changes.map((c) => el("div", { class: "exp-change " + exposureLevelCls(c.level) },
+    el("span", { class: "exp-change-level", text: c.level.toUpperCase() }),
+    el("span", { class: "exp-change-target", text: c.header }),
+    el("span", { class: "exp-change-detail", text: (c.before === null ? "(none)" : c.before) + " -> " +
+      (c.after === null ? "(none)" : c.after) })));
+  const headerNames = Object.keys(row.headers);
+  return el("div", { class: "exp-card" + (row.error ? " err" : "") },
+    el("div", { class: "exp-card-head" },
+      el("span", { class: "exp-card-name", text: endpointId }),
+      el("span", { class: "exp-card-stat", text: "STATUS " + (row.status === null ? "-" : String(row.status)) }),
+      row.set_cookie_insecure ? el("span", { class: "exp-badge warn", text: "INSECURE COOKIE" }) : null,
+      row.error ? el("span", { class: "exp-badge err", text: "ERROR" }) : null),
+    el("div", { class: "exp-card-url", text: row.url || "(no url)" }),
+    row.error ? el("div", { class: "exp-card-error", text: row.error }) : null,
+    findings.length ? el("div", { class: "exp-badge-row" }, ...findings) : null,
+    changes.length ? el("div", { class: "exp-card-changes" }, ...changes) : null,
+    headerNames.length ? el("div", { class: "exp-hdr-wrap" },
+      el("table", { class: "exp-hdr-table" },
+        el("thead", {}, el("tr", {}, ...["HEADER", "VALUE"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...headerNames.map((name) => el("tr", {},
+          el("td", { class: "exp-hdr-name", text: name }),
+          el("td", { class: "exp-hdr-value", text: row.headers[name] })))))
+        )
+      : el("div", { class: "exp-none", text: "NO SELECTED HEADERS" }));
+}
+function exposureTlsCard(certId, row){
+  return el("div", { class: "exp-card" },
+    el("div", { class: "exp-card-head" },
+      el("span", { class: "exp-card-name", text: certId }),
+      el("span", { class: "exp-cert-status " + row.status, text: row.status.toUpperCase() }),
+      row.status_changed && row.previous_status ? el("span", { class: "exp-card-stat", text: "WAS " + row.previous_status.toUpperCase() }) : null),
+    el("div", { class: "exp-card-meta" },
+      el("span", { text: (row.host || "?") + ":" + (row.port === null ? "?" : String(row.port)) }),
+      el("span", { text: "DAYS " + (row.days_remaining === null ? "?" : String(row.days_remaining)) }),
+      el("span", { text: "ISSUER " + (row.issuer || "(none)") }),
+      el("span", { text: "NOT_AFTER " + (row.not_after || "(unknown)") }),
+      row.subject ? el("span", { text: "SUBJECT " + row.subject }) : null,
+      row.fingerprint ? el("span", { class: "exp-fp", text: row.fingerprint }) : null),
+    row.error ? el("div", { class: "exp-card-error", text: row.error }) : null,
+    row.findings.length ? el("div", { class: "exp-badge-row" },
+      ...row.findings.map((f) => el("span", { class: "exp-badge " + exposureLevelCls(f.level), text: f.id }))) : null);
+}
+function exposureAsnCard(asn, row){
+  const deltas = [];
+  for (const p of row.changes.added) deltas.push(el("span", { class: "exp-delta add", text: "+ " + p }));
+  for (const p of row.changes.removed) deltas.push(el("span", { class: "exp-delta del", text: "- " + p }));
+  return el("div", { class: "exp-card" + (row.error ? " err" : "") },
+    el("div", { class: "exp-card-head" },
+      el("span", { class: "exp-card-name", text: asn }),
+      row.error ? el("span", { class: "exp-badge err", text: "ERROR" }) : null),
+    row.error ? el("div", { class: "exp-card-error", text: row.error }) : null,
+    deltas.length ? el("div", { class: "exp-card-changes" }, ...deltas) : null,
+    row.prefixes.length ? el("div", { class: "exp-prefixes" },
+      ...row.prefixes.map((p) => el("span", { class: "tag", text: p })))
+      : el("div", { class: "exp-none", text: "NO PREFIXES" }));
+}
+function viewOpsec(v){
+  const s = exposureSummary;
+  const targetCount = exposure.targets.domains.length + exposure.targets.ips.length +
+    exposure.targets.asns.length + exposure.targets.certs.length + exposure.targets.endpoints.length;
+  v.append(el("div", { class: "kpis exposure-kpis" },
+    exposureKpi("TARGETS", String(targetCount), "", "domains, ips, asns, certs, endpoints"),
+    exposureKpi("CHANGES", String(s.changes), s.changes ? "warn" : "",
+      "dns " + s.dns_changes + ", headers " + s.header_changes + ", asn " + s.asn_changes),
+    exposureKpi("FINDINGS", String(s.findings), s.findings ? "warn" : "", "header and certificate findings"),
+    exposureKpi("CERTS", String(s.certs), s.certs_expired ? "crit" : (s.certs_expiring ? "warn" : ""),
+      "ok " + s.certs_ok + ", expiring " + s.certs_expiring + ", expired " + s.certs_expired),
+    exposureKpi("CT", String(s.ct_entries), s.new_ct ? "warn" : "", "new since previous: " + s.new_ct),
+    exposureKpi("ERRORS", String(s.errors), s.errors ? "warn" : "", "fetch or parse failures")));
+  if (!exposure.configured && !exposure.snapshot_id){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "OPSEC EXPOSURE", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO OPSEC CONFIG" }),
+        el("div", { class: "empty-sub", text: "Create feeds/exposure.json (python3 tools/exposure.py template), then run python3 tools/exposure.py collect or import a snapshot JSON. The board shows observed exposure signals only, with no risk score." }))));
+    return;
+  }
+  v.append(exposureGuardBanner());
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "TARGETS",
+      el("span", { class: "r", text: exposure.snapshot_id ?
+        exposure.snapshot_id + " // " + exposure.snapshot_at : "NO SNAPSHOT YET" })),
+    el("div", { class: "pad" },
+      ...exposureTargetChips(),
+      exposure.snapshot_id ? null : el("div", { class: "hint", text: "NO SNAPSHOT YET // RUN tools/exposure.py COLLECT" }))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "CHANGES",
+      el("span", { class: "r", text: exposure.changes.length + " VS PREVIOUS SNAPSHOT" })),
+    el("div", { class: "pad exp-list" }, ...(exposure.changes.length ? exposure.changes.map(exposureChangeRow)
+      : [el("div", { class: "exp-none", text: "NO CHANGES VS PREVIOUS SNAPSHOT" })]))));
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "FINDINGS",
+      el("span", { class: "r", text: exposure.findings.length + " OPEN" })),
+    el("div", { class: "pad exp-list" }, ...(exposure.findings.length ? exposure.findings.map(exposureFindingRow)
+      : [el("div", { class: "exp-none", text: "NO FINDINGS" })]))));
+  const dnsIds = Object.keys(exposure.dns).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "DNS / DOMAINS", el("span", { class: "r", text: dnsIds.length + " TARGETS" })),
+    el("div", { class: "pad exp-list" }, ...(dnsIds.length ? dnsIds.map((d) => exposureDnsCard(d, exposure.dns[d]))
+      : [el("div", { class: "exp-none", text: "NO DNS TARGETS" })]))));
+  const ctIds = Object.keys(exposure.ct).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "CERTIFICATE TRANSPARENTY", el("span", { class: "r", text: ctIds.length + " DOMAINS" })),
+    el("div", { class: "pad exp-list" }, ...(ctIds.length ? ctIds.map((d) => exposureCtCard(d, exposure.ct[d]))
+      : [el("div", { class: "exp-none", text: "NO CT TARGETS" })]))));
+  const httpIds = Object.keys(exposure.http).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "HTTP ENDPOINTS", el("span", { class: "r", text: httpIds.length + " ENDPOINTS" })),
+    el("div", { class: "pad exp-list" }, ...(httpIds.length ? httpIds.map((id) => exposureHttpCard(id, exposure.http[id]))
+      : [el("div", { class: "exp-none", text: "NO HTTP TARGETS" })]))));
+  const tlsIds = Object.keys(exposure.tls).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "CERTIFICATES", el("span", { class: "r", text: tlsIds.length + " CERTS" })),
+    el("div", { class: "pad exp-list" }, ...(tlsIds.length ? tlsIds.map((id) => exposureTlsCard(id, exposure.tls[id]))
+      : [el("div", { class: "exp-none", text: "NO CERT TARGETS" })]))));
+  const asnIds = Object.keys(exposure.asn).sort();
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "ASN PREFIXES", el("span", { class: "r", text: asnIds.length + " ASNS" })),
+    el("div", { class: "pad exp-list" }, ...(asnIds.length ? asnIds.map((a) => exposureAsnCard(a, exposure.asn[a]))
+      : [el("div", { class: "exp-none", text: "NO ASN TARGETS" })]))));
 }
 
 /* ---------------- consequence ---------------- */
@@ -2219,6 +2848,128 @@ function viewBacktest(v){
   v.append(corrPanel);
 }
 
+/* ---------------- engagement journal ---------------- */
+function engGuardBanner(){
+  const caveat = engagementSummary.caveat ||
+    "Journal coverage is a review signal, not a detection accuracy claim.";
+  return el("div", { class: "backtest-guard" + (engagementSummary.accuracy_claim ? "" : " unvalidated"), role: "note" },
+    el("span", { class: "guard-badge", text: "NO ACCURACY CLAIM" }),
+    el("span", { class: "guard-item", text: "OPERATIONS: " + engagementSummary.operations }),
+    el("span", { class: "guard-item", text: "TTP USES: " + engagementSummary.ttp_uses }),
+    el("span", { class: "guard-item", text: "COVERED: " + engagementSummary.covered }),
+    el("span", { class: "guard-caveat", text: caveat }));
+}
+function engKpi(k, val, cls, sub){
+  return el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+}
+function engEvidenceRow(ev){
+  if (ev.type === "observed_event"){
+    const meta = [ev.event_id ? "EVENT " + ev.event_id : "", ev.ts || "",
+      ev.rule ? ev.rule + " " + ev.confidence.toFixed(2) : ""].filter(Boolean).join(" / ");
+    return el("div", { class: "eng-ev observed" },
+      el("span", { class: "eng-ev-kind", text: "OBSERVED EVENT" }),
+      el("span", { class: "eng-ev-main", text: ev.title || ev.event_id || "EVENT" }),
+      el("span", { class: "eng-ev-meta", text: meta }));
+  }
+  if (ev.type === "modeled_path"){
+    const chain = ev.path.length ? ev.path.join(" -> ") : ((ev.entry || "?") + " -> " + (ev.target || "?"));
+    return el("div", { class: "eng-ev modeled" },
+      el("span", { class: "eng-ev-kind", text: "MODELED PATH" }),
+      el("span", { class: "eng-ev-main", text: chain }),
+      el("span", { class: "eng-ev-meta", text: "DEPTH " + ev.depth + " / " + (ev.techniques.join(", ") || "NO TECHNIQUES") }));
+  }
+  const meta = [ev.at || "", ev.note].filter(Boolean).join(" / ");
+  return el("div", { class: "eng-ev fired" },
+    el("span", { class: "eng-ev-kind", text: "VERIFIED FIRED" }),
+    el("span", { class: "eng-ev-main", text: ev.event_id ? "EVENT " + ev.event_id : "JOURNAL ENTRY" }),
+    el("span", { class: "eng-ev-meta", text: meta }));
+}
+function engTtpRow(ttp){
+  return el("div", { class: "eng-ttp" + (ttp.would_have_missed ? " missed" : "") },
+    el("div", { class: "eng-ttp-head" },
+      el("span", { class: "eng-technique", text: ttp.technique }),
+      ttp.name ? el("span", { class: "eng-tname", text: ttp.name }) : null,
+      ttp.target ? assetChip(ttp.target) : null,
+      el("span", { class: "eng-status " + (ttp.would_have_missed ? "missed" : "covered"),
+        text: ttp.would_have_missed ? "MISSED" : "COVERED" }),
+      el("span", { class: "eng-class " + ttp.classification.toLowerCase(), text: ttp.classification }),
+      ttp.used_at ? el("span", { class: "eng-when", text: "USED " + fmtTimeOr(ttp.used_at) }) : null),
+    ttp.would_have_missed ? el("div", { class: "eng-missed" },
+      el("span", { class: "eng-missed-flag", text: "WOULD HAVE MISSED THIS" }),
+      el("span", { class: "eng-missed-reason", text: ttp.miss_reason ||
+        ("no correlated event, verified fired entry or modeled path covered " +
+          ttp.technique + " on " + ttp.target + " in the window") })) : null,
+    ttp.description ? el("div", { class: "eng-desc", text: ttp.description }) : null,
+    ...((ttp.evidence.length ? ttp.evidence.map(engEvidenceRow)
+      : [el("div", { class: "eng-ev none-row" }, el("span", { class: "eng-ev-meta", text: "NO EVIDENCE DETAIL" }))])));
+}
+function engFiredRow(row){
+  return el("div", { class: "eng-fired" + (row.verified ? " verified" : " unverified") },
+    el("div", { class: "eng-fired-head" },
+      el("span", { class: "eng-fired-state", text: row.verified ? "VERIFIED" : "UNVERIFIED" }),
+      el("span", { class: "eng-technique", text: row.technique }),
+      row.target ? assetChip(row.target) : null,
+      row.event_id ? el("span", { class: "eng-ev-meta", text: "EVENT " + row.event_id }) : null,
+      row.at ? el("span", { class: "eng-when", text: fmtTimeOr(row.at) }) : null),
+    el("div", { class: "eng-fired-reason", text: row.verification_reason || "NO VERIFICATION RECORDED" }),
+    row.note ? el("div", { class: "eng-desc", text: row.note }) : null);
+}
+function engCard(row){
+  const score = row.score;
+  const authPresent = !!row.authorization;
+  return el("div", { class: "eng-card" + (score.missed ? " has-missed" : "") },
+    el("div", { class: "eng-head" },
+      el("span", { class: "eng-name", text: row.name }),
+      el("span", { class: "eng-id", text: row.id }),
+      el("span", { class: "eng-statusbadge " + row.status, text: row.status.toUpperCase() }),
+      el("span", { class: "eng-headline", text: row.headline })),
+    el("div", { class: "eng-meta" },
+      el("span", { class: "eng-auth " + (authPresent ? "on" : "off"),
+        text: authPresent ? "WRITTEN AUTHORIZATION ON FILE" : "NO AUTHORIZATION RECORDED" }),
+      el("span", { class: "eng-window", text: "WINDOW " + (row.started_at || "?") + " .. " + (row.ended_at || "OPEN") }),
+      score.coverage_fraction !== null
+        ? el("span", { class: "eng-window", text: "COVERAGE " + score.coverage_fraction.toFixed(2) }) : null),
+    authPresent ? el("div", { class: "eng-authtext", text: row.authorization }) : null,
+    row.targets.length ? el("div", { class: "eng-targets" }, ...row.targets.map((id) => assetChip(id))) : null,
+    row.notes ? el("div", { class: "eng-desc", text: row.notes }) : null,
+    el("div", { class: "eng-scoreline", text: "TTP USES " + score.ttp_uses + " / COVERED " + score.covered +
+      " / MISSED " + score.missed + " / FIRED VERIFIED " + score.fired_verified + " OF " + score.fired_recorded }),
+    el("div", { class: "eng-ttps" }, ...(row.ttps.length ? row.ttps.map(engTtpRow)
+      : [el("div", { class: "none", text: "NO TTP USES RECORDED" })])),
+    row.fired.length ? el("div", { class: "eng-firedlist" },
+      el("div", { class: "eng-subhead", text: "FIRED JOURNAL (" + row.fired.length + ")" }),
+      ...row.fired.map(engFiredRow)) : null);
+}
+function viewEngagement(v){
+  v.append(engGuardBanner());
+  v.append(el("div", { class: "kpis eng-kpis" },
+    engKpi("OPERATIONS", String(engagementSummary.operations), "", "authorized operations"),
+    engKpi("TTP USES", String(engagementSummary.ttp_uses), "", "recorded technique uses"),
+    engKpi("COVERED", String(engagementSummary.covered), engagementSummary.covered ? "" : "warn",
+      "with evidence on the board"),
+    engKpi("MISSED", String(engagementSummary.missed), engagementSummary.missed ? "crit" : "",
+      "would have missed these"),
+    engKpi("FIRED VERIFIED", String(engagementSummary.fired_verified), "",
+      "of " + engagementSummary.fired_recorded + " fired entries")));
+  if (!engagements.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "ENGAGEMENT JOURNAL", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO ENGAGEMENTS" }),
+        el("div", { class: "empty-sub",
+          text: "Add one JSON file per authorized operation under feeds/engagements/, then run board.py. The journal is an offline record: it never runs tools or touches targets." }))));
+    return;
+  }
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "ENGAGEMENT JOURNAL",
+      el("span", { class: "r", text: engagementSummary.operations + " OPERATIONS / " +
+        engagementSummary.missed + " MISSED TTP USES" })),
+    el("div", { class: "pad eng-cards" }, ...engagements.map(engCard))));
+}
+
 /* ---------------- wall ---------------- */
 function wallScenes(){
   const t = threatcon();
@@ -2227,9 +2978,9 @@ function wallScenes(){
     () => el("div", { class: "scene" }, ...pub.map((i) => el("div", { class: "bigrow " + i.cat },
       el("div", { class: "src" }, i.src, " ", fmtWhen(i.ts), " ", i.cat.toUpperCase()),
       el("div", { class: "txt", text: i.title })))),
-    () => el("div", { class: "scene", style: "align-items:center" },
-      el("div", { style: "font-family:var(--sans);font-size:120px;font-weight:700;color:" + t.color, text: t.name }),
-      el("div", { style: "font-size:22px;color:var(--dim);letter-spacing:.2em", text: "THREATCON " + t.score.toFixed(1) + " / 10" }),
+    () => el("div", { class: "scene wcon-scene", style: "align-items:center" },
+      el("div", { class: "wcon", style: "color:" + t.color, text: t.name }),
+      el("div", { class: "wcon-sub", text: "THREATCON " + t.score.toFixed(1) + " / 10" }),
       ...qcardRows().slice(0, 3).map((c) => { c.style.width = "min(680px, 90%)"; return c; })),
     () => el("div", { class: "scene" }, ...feeds.map((f) => el("div", { class: "frow", style: "font-size:15px;padding:8px 0" },
       el("span", { class: "nm", text: f.name || "" }), traceSVG(f.pulls, 300, 14),
@@ -2239,8 +2990,8 @@ function wallScenes(){
       const cnt = (d) => ["news", "vuln", "scene", "raw"].reduce((s, c) =>
         s + ((hist[c] && typeof hist[c][d] === "number") ? hist[c][d] : 0), 0);
       const mx = Math.max(...days.map(cnt), 1);
-      return el("div", { class: "scene", style: "flex-direction:row;align-items:flex-end;gap:18px" },
-        ...days.map((d) => el("div", { style: "flex:1;text-align:center" },
+      return el("div", { class: "scene whist", style: "align-items:flex-end" },
+        ...days.map((d) => el("div", { class: "whist-col", style: "flex:1;text-align:center" },
           el("div", { style: "height:" + Math.round((cnt(d) / mx) * 300) + "px;background:var(--cyan);opacity:.75" }),
           el("div", { style: "font-size:12px;color:var(--dim);margin-top:6px", text: d === 0 ? "T" : "-" + d }))));
     },
@@ -2293,9 +3044,12 @@ const VIEWS = [
   ["status", "STATUS", "M12 3a9 9 0 1 0 .01 0M12 8v4l3 2"],
   ["archive", "ARCHIVE", "M3 7h18M5 7v13h14V7M9 11h6"],
   ["assets", "ASSETS", "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10"],
+  ["hits", "HITS", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2"],
+  ["opsec", "OPSEC", "M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7zM12 8v5M12 16h.01"],
   ["consequence", "CONSEQUENCE", "M3 10h4v4H3zM9 12l7-7h4M9 12l7 7h4M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
   ["memory", "MEMORY", "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0v-1a3 3 0 0 0 0-6V7a4 4 0 0 0-4-4M8 8h8M8 12h8M8 16h8"],
   ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
+  ["engagement", "ENGAGEMENTS", "M9 3h6v3H9zM7 5h10v16H7zM9.5 11h5M9.5 15h3"],
   ["federation", "FEDERATION", "M12 3v6M12 15v6M3 12h6M15 12h6M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"],
 ];
 function buildNav(){
@@ -2306,6 +3060,17 @@ function buildNav(){
     if (id === "status" && downCount) badge = el("span", { class: "badge crit", text: downCount + " DOWN" });
     if (id === "feeds" && staleFeeds().length) badge = el("span", { class: "badge warn", text: staleFeeds().length + " STALE" });
     if (id === "assets" && correlations.length) badge = el("span", { class: "badge warn", text: correlations.length + " CORR" });
+    if (id === "hits"){
+      if (hitSummary.kev) badge = el("span", { class: "badge crit", text: hitSummary.kev + " KEV" });
+      else if (hitsSorted.length) badge = el("span", { class: "badge warn", text: hitsSorted.length + " HITS" });
+    }
+    if (id === "opsec"){
+      // summary.findings already includes cert_expired/cert_expiring/cert_error
+      // findings, so adding certs_expired here would double-count.
+      const expFind = exposureSummary.findings;
+      if (expFind) badge = el("span", { class: "badge crit", text: expFind + " FIND" });
+      else if (exposureSummary.certs_expiring) badge = el("span", { class: "badge warn", text: exposureSummary.certs_expiring + " WARN" });
+    }
     if (id === "consequence" && incidentSummary.count){
       const critInc = incidents.some((i) => i.critical_impacted > 0);
       badge = el("span", { class: "badge " + (critInc ? "crit" : "warn"), text: incidentSummary.count + " INC" });
@@ -2320,6 +3085,7 @@ function buildNav(){
       else if (backtestSummary.skipped_lookahead) badge = el("span", { class: "badge warn", text: backtestSummary.skipped_lookahead + " SKIP" });
       else if (backtestComparisons.length) badge = el("span", { class: "badge warn", text: backtestComparisons.length + " CMP" });
     }
+    if (id === "engagement" && engagementSummary.missed) badge = el("span", { class: "badge crit", text: engagementSummary.missed + " MISSED" });
     const b = el("button", { "data-v": id, title: label }, el("span", { class: "num" }, pad(i + 1)), svgI(d),
       el("span", { class: "lbl", text: label }), badge);
     b.addEventListener("click", () => { location.hash = "#/" + id; route(); });
@@ -2365,7 +3131,9 @@ function updateLocChip(){
 }
 const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", trends: "TRENDS", actors: "ACTORS",
   feeds: "FEED REGISTRY", status: "STATUS", archive: "ARCHIVE", assets: "ASSET GRAPH",
+  hits: "ASSET HITS", opsec: "OPSEC EXPOSURE",
   consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
+  engagement: "ENGAGEMENT JOURNAL",
   federation: "FEDERATION INBOX", wall: "WALL" };
 function route(){
   const id = (location.hash.replace(/^#\//, "") || "ops").split("?")[0];
@@ -2390,7 +3158,10 @@ function render(){
   }
   ({ ops: viewOps, map: viewMap, timeline: viewTimeline, trends: viewTrends, actors: viewActors,
     feeds: viewFeeds, status: viewStatus, archive: viewArchive, assets: viewAssets,
+    hits: viewHits,
+    opsec: viewOpsec,
     consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
+    engagement: viewEngagement,
     federation: viewFederation }[state.view] || viewOps)(v);
   v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
   updateLocChip();

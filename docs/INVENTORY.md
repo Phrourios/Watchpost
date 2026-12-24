@@ -18,11 +18,23 @@ Multi-value cells use `|` as the separator.
 
 ### `assets.csv`
 
-Header:
+Legacy header (still supported, loads unchanged):
 
 ```
 id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
 ```
+
+Extended header with the optional matching columns:
+
+```
+id,name,kind,criticality,owner,location,software,packages,cpes,indicators,tags,cves,asns,source
+```
+
+Headers are parsed by column name. The core columns must all be present; the
+three optional columns may appear in any order and may be omitted. Duplicate
+columns, unknown columns and missing core columns are a clean error with the
+file and line number. When Watchpost writes the file back it always uses the
+extended header above.
 
 | Column | Rule |
 |---|---|
@@ -33,12 +45,22 @@ id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
 | `owner` | free text, up to 120 chars |
 | `location` | free text or a location id from `feeds/locations.tsv`, up to 120 chars |
 | `software` | `|` list, up to 32 items; product and version names |
+| `packages` | optional `|` list, up to 32 items of up to 120 chars; bare package names such as `openssl` or `openssh-server` |
+| `cpes` | optional `|` list of CPE strings, up to 32 items of up to 255 chars; CPE 2.2 `cpe:/` or CPE 2.3 `cpe:2.3:` prefix, checked case-insensitively, stored as written |
 | `indicators` | `|` list, up to 32 items; hostnames, IPs or domains |
 | `tags` | `|` list, up to 32 items; free labels |
 | `cves` | `|` list of `CVE-YYYY-NNNN+`, stored uppercase; up to 32 items |
+| `asns` | optional `|` list, up to 32 items; `AS<number>` or bare digits 1-10, normalized to `AS<number>` |
 | `source` | provenance label, up to 64 chars; default `manual` |
 
-Example:
+Example (extended header):
+
+```
+id,name,kind,criticality,owner,location,software,packages,cpes,indicators,tags,cves,asns,source
+vpn-hub,VPN hub,network,5,IT Ops,home,Ivanti Secure Workspace 22.7,ivanti-secure-workspace,cpe:2.3:a:ivanti:secure_workspace:*:*:*:*:*:*:*:*:,vpn-hub.invalid|203.0.113.10,remote-access|edge,CVE-2026-12034,AS64512,manual
+```
+
+Example (legacy header, no matching columns):
 
 ```
 id,name,kind,criticality,owner,location,software,indicators,tags,cves,source
@@ -117,8 +139,10 @@ JSON shape:
 }
 ```
 
-Multi-value JSON fields accept a list or a `|` separated string. CSV input must
-match the canonical `assets.csv` or `dependencies.csv` header.
+Multi-value JSON fields accept a list or a `|` separated string. JSON assets
+also accept `packages`, `cpes` and `asns` lists. CSV input must match the
+legacy or extended `assets.csv` header or the canonical `dependencies.csv`
+header.
 
 The default merge mode appends new assets and edges, skips identical rows, and
 refuses a conflict on the same id or `(from, to, kind)` instead of overwriting
@@ -131,14 +155,19 @@ final merged inventory is always validated before either file changes.
 `watchpost/correlate.py` matches normalized events against assets. Each match
 is one `CORRELATED` record with evidence, a rule, confidence and the event
 provenance. One record per asset and event pair: the highest-confidence rule
-wins, with `cve_explicit` ahead of `indicator_match` ahead of
-`kev_vendor_product` on a tie.
+wins. Ties break by rule priority: `cve_explicit` > `cpe_match` > `asn_match`
+> `indicator_match` > `package_match` > `kev_vendor_product` >
+`host_tag_match`.
 
 | Rule | Match | Confidence |
 |---|---|---|
 | `cve_explicit` | a CVE in `asset.cves` appears in the event title, body, tags or entities | 0.95 |
+| `cpe_match` | an asset CPE matches a CPE token in event text by vendor and product; versions must agree when both are concrete; wildcards `*` or `-` match anything | 0.90 |
+| `asn_match` | an asset ASN (`AS<number>` form) appears in event text as `AS<number>`, `ASN <number>` or `asn:<number>`, with token boundaries | 0.85 |
 | `indicator_match` | an asset indicator of 3+ chars appears whole in event title, body, entities or tags | 0.80 |
+| `package_match` | an asset package of 3+ chars appears as a `package:` or `pkg:` marker, as an exact tag or entity token, or as a whole phrase in title or body | 0.75 |
 | `kev_vendor_product` | a CISA KEV event tag (not `KEV`, 4+ chars) matches the asset name, software or tags; one tag 0.65, two or more 0.80 | 0.65 / 0.80 |
+| `host_tag_match` | an asset tag (not generic, 3+ chars) equals an event tag or entity after trimming and case-folding; one tag 0.60, two or more 0.75 | 0.60 / 0.75 |
 
 Matching is case-insensitive and respects token and phrase boundaries. Short
 tokens inside longer words do not match. Generic vulnerability tags such as
@@ -152,7 +181,8 @@ vendor/product tags. They do not use fuzzy model inference.
 `board.py` adds these fields to `data/board.json`:
 
 - `assets`: each asset with direct `dependencies`, `dependents`, transitive
-  `impact` rows and its `correlations`.
+  `impact` rows and its `correlations`. Asset rows also carry `packages`,
+  `cpes` and `asns`.
 - `asset_edges`: the dependency edges with `from`, `to`, `kind`, `reason`,
   `source`.
 - `correlations`: the full deterministic correlation list.
@@ -160,8 +190,39 @@ vendor/product tags. They do not use fuzzy model inference.
   `correlations`, `by_kind`) and `spofs` ids.
 - `assessments`: consequence rows (below).
 - `consequence_summary`: counts from the consequence layer.
+- `hits`: one row per event with at least one correlation, sorted KEV first,
+  then by critical_affected, affected_count, hot and event id. Each hit carries
+  the event `id`, `title`, `ts`, `category`, `source`, `hot`, `tags`,
+  `entities`, `matched_count`, `is_kev`, `headline`, `matches` and
+  `blast_radius`.
+- `hit_summary`: counts (`total`, `kev`, `matched_assets`,
+  `critical_assets`, `affected_assets`) and the top event id and title.
 - Each item also has `classification: "OBSERVED"` and `matched_assets`: sorted
   asset ids correlated with that event.
+
+### Hits and blast radius
+
+`watchpost/hits.py` builds the hits payload from events, correlations,
+consequence assessments and the inventory. A hit is an event with at least one
+correlation. Each hit has:
+
+- `matches`: one row per matched asset, sorted by confidence then asset id,
+  with the asset `name`, `kind`, `criticality`, `owner`, `location`, `tags`,
+  the winning `rule`, `confidence`, `evidence` and `impact_count` (how many
+  assets the inventory says depend on it).
+- `blast_radius`: the consequence assessment for that event when it exists,
+  with `affected_count`, `critical_affected`, `max_depth`, `impacted` rows
+  (`asset_id`, `depth`, `criticality`, `path`, `via`) and `spofs`. Impacted
+  rows exclude matched assets, so nothing is double-counted. Without an
+  assessment the blast radius is the matched set itself.
+- `headline`: a plain sentence, for example "KEV event matches 2 assets; blast
+  radius reaches 4 assets (2 critical)".
+
+`is_kev` is true when the event source is `kev` or the event is a `vuln`
+category event tagged `KEV` (case-insensitive).
+
+The board HITS view renders these fields with `textContent` only. The wall
+payload gains none of them.
 
 Later stages add these top-level fields:
 
@@ -175,8 +236,9 @@ Later stages add these top-level fields:
 
 `data/wall.json` does not gain any of these fields. The wall allowlist stays
 unchanged: no asset ids, names, owners, locations, indicators, dependencies,
-correlations, assessments, backtest results, calibration bins, federation
-inbox records or key status ever leave the server in a wall payload.
+correlations, assessments, hits, blast radii, backtest results, calibration
+bins, federation inbox records or key status ever leave the server in a wall
+payload.
 
 ## Consequence foundation
 

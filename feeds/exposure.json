@@ -1,0 +1,16 @@
+{
+  "domains": ["portal.example.invalid", "vpn.example.invalid"],
+  "ips": ["203.0.113.10"],
+  "asns": ["AS64512"],
+  "certs": [
+    {"id": "portal-tls", "host": "portal.example.invalid", "port": 443},
+    {"id": "vpn-tls", "host": "vpn.example.invalid", "port": 443},
+    {"id": "legacy-tls", "host": "legacy.example.invalid", "port": 443}
+  ],
+  "endpoints": [
+    {"id": "portal-web", "url": "https://portal.example.invalid/"},
+    {"id": "vpn-web", "url": "https://vpn.example.invalid/"}
+  ],
+  "auto_probe": false,
+  "thresholds": {"cert_expiry_days": 30, "ct_max_entries": 200}
+}
