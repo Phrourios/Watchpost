@@ -240,6 +240,34 @@ Persistent=true
 WantedBy=timers.target
 ```
 
+Push notifications run after each board build. Chain them in one unit so the
+alerts always reflect the newest board:
+
+```ini
+# ~/.config/systemd/user/watchpost-notify.service
+[Unit]
+Description=Watchpost board build then alert push
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/board.py
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/tools/notify.py
+EnvironmentFile=%h/.config/watchpost/notify.env
+
+# ~/.config/systemd/user/watchpost-notify.timer
+[Unit]
+Description=Push Watchpost alerts every 15 minutes
+[Timer]
+OnCalendar=*:*/15
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+`notify.env` holds the webhook environment variables (see
+docs/NOTIFICATIONS.md). Keep it `chmod 600`; the file is a secret. If the
+board timer above already runs, drop the first `ExecStart` line from the
+notify unit instead of building twice.
+
 ## Tests
 
 ```bash
