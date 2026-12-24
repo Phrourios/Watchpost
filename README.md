@@ -94,6 +94,8 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
 - Push notifications for KEV matches, asset criticality changes and silent feeds through ntfy, Matrix, Discord or Slack webhooks, with per-route dedupe and retry state (`tools/notify.py`, `docs/NOTIFICATIONS.md`)
 - OPSEC exposure monitor: self-collected DNS, certificate transparency, HTTP header, TLS certificate and ASN prefix observations, diffed against the previous snapshot with fixed finding levels and no risk score; collector, air-gapped import and the OPSEC view (`tools/exposure.py`, `docs/EXPOSURE.md`)
+- Local verify monitor: TCP, TLS and HTTP probes of declared targets only, content-addressed runs and drift against the previous run with fixed finding levels and no risk score; collector and the VERIFY view (`tools/verify.py`, `docs/VERIFY.md`)
+- CVE and asset enrichment: cached EPSS scores and Exploit-DB availability for every CVE in the store, plus optional Shodan, GreyNoise and HIBP lookups of declared IPs and domains behind environment keys; the ENRICH view (`tools/enrich.py`, `docs/ENRICH.md`)
 - Read-only query API for the Hits view, asset reports and text search over the board (`/api/v1/query`, `/api/v1/assets/<id>`, `/api/v1/hits`) and the `bin/watchpost` CLI that wraps them: `query`, `asset`, `hits`, local board or remote API with Basic auth from the environment (`docs/QUERY-API.md`)
 - Engagement journal with ATT&CK technique tagging and a detection backtest that keeps score and says plainly "would have missed this" (`tools/engagement.py`, `docs/ENGAGEMENTS.md`)
 - Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest, Engagement and Federation views (inbox, keys and peer status)
@@ -118,12 +120,14 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/NOTIFICATIONS.md`: webhook routes, triggers, state, retries and notification security
 - `docs/ENGAGEMENTS.md`: engagement journal schema, authorization boundary, evidence rules, score schema and CLI
 - `docs/EXPOSURE.md`: OPSEC exposure monitor config, snapshot shape, analyzer rules, collector, CLI and air-gapped import
+- `docs/VERIFY.md`: local verify config, probe rules, run store, drift rules and CLI
+- `docs/ENRICH.md`: EPSS and Exploit-DB caches, provider keys, staleness rules and CLI
 - `docs/QUERY-API.md`: query, asset report and hits endpoints, auth, parameters, envelopes and error codes
 - `docs/GOALPOST-2026-12.md`: direction, living operational twin and consequence engine
 
 ## Status
 
-Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest and the OPSEC exposure monitor. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 
