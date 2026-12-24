@@ -10,7 +10,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from watchpost import store
 from watchpost.enrich import (
     EnrichError,
     build_exploit_index,
@@ -130,6 +129,8 @@ class BulkTests(unittest.TestCase):
         body = gzip.compress(BULK_CSV.encode())
         parsed = parse_bulk_epss(body, {"CVE-2021-44228", "CVE-2014-0160"})
         self.assertEqual(parsed["model_version"], "v2026.06.15")
+        # The comment header splits across CSV fields; both must be read.
+        self.assertEqual(parsed["score_date"], "2026-12-23T12:00:20Z")
         self.assertEqual(sorted(parsed["entries"]),
                          ["CVE-2014-0160", "CVE-2021-44228"])
 
@@ -144,6 +145,8 @@ class BulkTests(unittest.TestCase):
         self.assertAlmostEqual(entry["score"], 0.99999)
         self.assertEqual(entry["fetched_at"], "2026-12-23T22:00:00Z")
         self.assertEqual(stored["model_version"], "v2026.06.15")
+        self.assertEqual(stored["score_date"], "2026-12-23T12:00:20Z")
+        self.assertEqual(entry["date"], "2026-12-23")
 
     def test_import_bulk_bad_payload_raises(self):
         fetch = fake_fetch(200, b"not gzip")

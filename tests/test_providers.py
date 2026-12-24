@@ -5,7 +5,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -203,6 +202,22 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(EnrichError):
             run_providers(self.root, ips=["192.0.2.1"], providers=["nope"],
                           env=ENV, fetch=routing_fetch({}))
+
+    def test_cache_normalizes_missing_fields(self):
+        path = self.root / "data" / "enrich" / "assets.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({
+            "192.0.2.1": {"shodan": {"facts": {"org": "AS1 Example"}}},
+            "192.0.2.2": {"greynoise": None, "hibp": {"status": "ok",
+                                                       "facts": {}, "detail": "",
+                                                       "fetched_at": "2026-12-23T22:00:00Z"}},
+        }), encoding="utf-8")
+        cache = load_provider_cache(self.root)
+        shodan = cache["192.0.2.1"]["shodan"]
+        self.assertEqual(shodan["status"], "error")
+        self.assertEqual(shodan["fetched_at"], "")
+        self.assertEqual(shodan["detail"], "")
+        self.assertNotIn("greynoise", cache["192.0.2.2"])
 
     def test_report_marks_stale_records(self):
         fetch = routing_fetch({"api.greynoise.io": (200, GREYNOISE_BODY)})

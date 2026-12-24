@@ -272,6 +272,57 @@ class CollectTests(unittest.TestCase):
         run = collect_observation(config, "2026-12-23T22:00:00Z", probes=probes)
         self.assertEqual(run["results"][0]["tls"]["status"], "expired")
 
+    def test_target_without_ports_judges_reachability_by_http(self):
+        config = {"configured": True,
+                  "targets": [{"id": "api", "host": "192.0.2.10", "ports": [],
+                               "tls": False, "http": True}],
+                  "thresholds": {"cert_expiry_days": 30,
+                                 "probe_timeout_seconds": 2.0}}
+        probes = FakeProbes(http={"https://192.0.2.10/": http_ok(
+            "https://192.0.2.10/", 200),
+            "http://192.0.2.10/": http_ok("http://192.0.2.10/", 200)})
+        run = collect_observation(config, "2026-12-23T22:00:00Z", probes=probes)
+        report = analyze_verify(config, run, None, now="2026-12-23T22:00:00Z")
+        self.assertEqual(report["summary"]["targets_unreachable"], 0)
+        self.assertEqual(report["summary"]["http_ok"], 2)
+        self.assertEqual(report["findings"], [])
+
+    def test_target_without_ports_and_failed_http_is_unreachable(self):
+        config = {"configured": True,
+                  "targets": [{"id": "api", "host": "192.0.2.10", "ports": [],
+                               "tls": False, "http": True}],
+                  "thresholds": {"cert_expiry_days": 30,
+                                 "probe_timeout_seconds": 2.0}}
+        probes = FakeProbes()
+        run = collect_observation(config, "2026-12-23T22:00:00Z", probes=probes)
+        report = analyze_verify(config, run, None, now="2026-12-23T22:00:00Z")
+        self.assertEqual(report["summary"]["targets_unreachable"], 1)
+        self.assertIn("all declared probes failed",
+                      [row["detail"] for row in report["findings"]])
+
+    def test_target_with_no_probes_is_unprobed_not_unreachable(self):
+        config = {"configured": True,
+                  "targets": [{"id": "bare", "host": "192.0.2.11", "ports": [],
+                               "tls": False, "http": False}],
+                  "thresholds": {"cert_expiry_days": 30,
+                                 "probe_timeout_seconds": 2.0}}
+        run = collect_observation(config, "2026-12-23T22:00:00Z", probes=FakeProbes())
+        report = analyze_verify(config, run, None, now="2026-12-23T22:00:00Z")
+        self.assertEqual(report["summary"]["targets_unreachable"], 0)
+        self.assertEqual(report["findings"], [])
+
+    def test_tls_only_target_with_readable_cert_is_reachable(self):
+        config = {"configured": True,
+                  "targets": [{"id": "cert", "host": "192.0.2.12", "ports": [],
+                               "tls": True, "http": False}],
+                  "thresholds": {"cert_expiry_days": 30,
+                                 "probe_timeout_seconds": 2.0}}
+        probes = FakeProbes(tls={("192.0.2.12", 443): tls_ok()})
+        run = collect_observation(config, "2026-12-23T22:00:00Z", probes=probes)
+        report = analyze_verify(config, run, None, now="2026-12-23T22:00:00Z")
+        self.assertEqual(report["summary"]["targets_unreachable"], 0)
+        self.assertEqual(report["summary"]["certs_ok"], 1)
+
     def test_collect_and_save_writes_and_reports(self):
         write_config(self.root, {"targets": [
             {"id": "edge", "host": "192.0.2.1", "ports": [443],

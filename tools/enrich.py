@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -15,7 +14,6 @@ if str(ROOT) not in sys.path:
 from watchpost.enrich import (  # noqa: E402
     EnrichError,
     build_exploit_index,
-    collect_cves,
     enrich_report,
     enrich_run,
     import_bulk_epss,
@@ -129,14 +127,14 @@ def _command_providers(args: argparse.Namespace) -> int:
     else:
         ips, domains = list(args.ip or []), list(args.domain or [])
     if not ips and not domains:
-        print("verify: no subjects; pass --ip/--domain or --all-subjects",
+        print("enrich: no subjects; pass --ip/--domain or --all-subjects",
               file=sys.stderr)
         return 2
     providers = [name.lower() for name in (args.provider or [])] or None
     if providers:
         unknown = sorted(set(providers) - set(PROVIDERS))
         if unknown:
-            print(f"verify: unknown provider(s): {', '.join(unknown)}", file=sys.stderr)
+            print(f"enrich: unknown provider(s): {', '.join(unknown)}", file=sys.stderr)
             return 2
     result = run_providers(args.root, ips=ips, domains=domains,
                            providers=providers, max_subjects=args.max,

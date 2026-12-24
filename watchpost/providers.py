@@ -233,10 +233,10 @@ def load_provider_cache(root) -> dict:
             if provider not in PROVIDERS or not isinstance(record, dict):
                 continue
             kept[provider] = {
-                "status": _clip(record.get("status"), 24) or "error",
+                "status": _clip(record.get("status") or "error", 24),
                 "facts": record.get("facts") if isinstance(record.get("facts"), dict) else {},
                 "detail": _clip(record.get("detail") or "", 160),
-                "fetched_at": _clip(record.get("fetched_at"), 32),
+                "fetched_at": _clip(record.get("fetched_at") or "", 32),
             }
         if kept:
             clean[subject] = kept
@@ -259,7 +259,6 @@ def run_providers(root, ips: list[str] | None = None, domains: list[str] | None 
     selected = [name for name in (providers or list(PROVIDERS)) if name in PROVIDERS]
     if not selected:
         raise EnrichError("no providers selected")
-    status = provider_status(env)
 
     ip_list: list[str] = []
     domain_list: list[str] = []

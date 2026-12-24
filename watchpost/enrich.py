@@ -17,7 +17,7 @@ import json
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import store
@@ -234,15 +234,17 @@ def parse_bulk_epss(body: bytes, cves: set[str]) -> dict:
     for row in reader:
         if not row:
             continue
-        first = row[0]
-        if first.startswith("#"):
-            for part in first.lstrip("#").split(","):
+        if row[0].startswith("#"):
+            # The CSV reader splits a comment line on commas, so the metadata
+            # can span several fields of one row.
+            for field in row:
+                part = field.lstrip("#").strip()
                 if part.startswith("model_version:"):
                     model_version = part.split(":", 1)[1].strip()
                 elif part.startswith("score_date:"):
                     score_date = part.split(":", 1)[1].strip()
             continue
-        if first == "cve":
+        if row[0] == "cve":
             continue
         if len(row) < 3:
             continue
