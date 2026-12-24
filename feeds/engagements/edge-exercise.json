@@ -1,0 +1,63 @@
+{
+  "authorization": "Written authorization: internal red-team exercise 2026-12-20",
+  "ended_at": "2026-12-23T11:30:00Z",
+  "fired": [
+    {
+      "at": "2026-12-22T16:00:00Z",
+      "event_id": "demo-xexercise-1",
+      "note": "Correlated by indicator match.",
+      "source": "exercise telemetry",
+      "target": "vpn-hub",
+      "technique": "T1133"
+    },
+    {
+      "at": "2026-12-22T18:00:00Z",
+      "event_id": "demo-news-sensor",
+      "note": "Event exists on the board but is not correlated with the target.",
+      "source": "operator note",
+      "target": "internal-app",
+      "technique": "T1190"
+    },
+    {
+      "at": "2026-12-22T20:00:00Z",
+      "event_id": "demo-xexercise-missing",
+      "note": "Event id not on the board; journal only.",
+      "source": "operator note",
+      "target": "mail-relay",
+      "technique": "T1566"
+    }
+  ],
+  "id": "edge-exercise",
+  "name": "Edge gateway exercise",
+  "notes": "Demo journal: synthetic exercise against the seed inventory.",
+  "started_at": "2026-12-22T12:00:00Z",
+  "status": "closed",
+  "targets": [
+    "vpn-hub",
+    "internal-app",
+    "mail-relay"
+  ],
+  "ttps": [
+    {
+      "description": "Remote support tool session against the VPN hub.",
+      "name": "External Remote Services",
+      "target": "vpn-hub",
+      "technique": "T1133",
+      "used_at": "2026-12-22T16:00:00Z"
+    },
+    {
+      "description": "Portal exploit attempt recorded by the exercise team.",
+      "name": "Exploit Public-Facing Application",
+      "target": "internal-app",
+      "technique": "T1190",
+      "used_at": "2026-12-22T18:00:00Z"
+    },
+    {
+      "description": "Spear-phish attachment delivered to the mail relay operator.",
+      "name": "Phishing",
+      "target": "mail-relay",
+      "technique": "T1566",
+      "used_at": "2026-12-22T20:00:00Z"
+    }
+  ]
+}

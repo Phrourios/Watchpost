@@ -43,7 +43,8 @@ class TestAggregate(unittest.TestCase):
                                           "attack_paths", "attack_summary", "incidents", "incident_summary",
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
-                                          "backtest_summary", "calibration", "federation_status"})
+                                          "backtest_summary", "calibration", "federation_status",
+                                          "engagements", "engagement_summary"})
             self.assertEqual(board["schema"], 0)
             self.assertEqual(board["node"], "POST-01")
             self.assertTrue(any(i["priv"] for i in board["items"]))
@@ -171,7 +172,9 @@ class TestAggregate(unittest.TestCase):
                         "memory", "memory_summary", "federation", "comparisons",
                         "corrections", "predictions", "backtest", "backtest_summary",
                         "calibration", "federation_status", "skipped_lookahead",
-                        "lead_minutes", "local_peer", "local_key_id", "key_ids"):
+                        "lead_minutes", "local_peer", "local_key_id", "key_ids",
+                        "engagements", "engagement_summary", "by_technique",
+                        "operations_with_missed", "coverage_fraction"):
                 self.assertNotIn(f'"{key}"', wall_text)
             for asset in board["assets"]:
                 self.assertNotIn(asset["id"], wall_text)

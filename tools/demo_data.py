@@ -222,6 +222,55 @@ def _norm_event(source: str, eid: str, ts: datetime, domain: str, category: str,
     return event
 
 
+def _seed_engagements(root: Path, now: datetime) -> None:
+    """Write the demo engagement journal with timestamps relative to now.
+
+    Always writes: rerunning demo_data at a later --now must refresh the
+    journal timestamps, or observed and verified coverage would go stale.
+    """
+    engagements_dir = root / "feeds" / "engagements"
+    engagements_dir.mkdir(parents=True, exist_ok=True)
+    path = engagements_dir / "edge-exercise.json"
+    started = (now - timedelta(hours=24)).replace(microsecond=0)
+    ended = (now - timedelta(minutes=30)).replace(microsecond=0)
+    engagement = {
+        "id": "edge-exercise",
+        "name": "Edge gateway exercise",
+        "status": "closed",
+        "authorization": "Written authorization: internal red-team exercise 2026-12-20",
+        "started_at": _iso(started),
+        "ended_at": _iso(ended),
+        "targets": ["vpn-hub", "internal-app", "mail-relay"],
+        "notes": "Demo journal: synthetic exercise against the seed inventory.",
+        "ttps": [
+            {"technique": "T1133", "name": "External Remote Services",
+             "target": "vpn-hub", "used_at": _iso(now - timedelta(hours=20)),
+             "description": "Remote support tool session against the VPN hub."},
+            {"technique": "T1190", "name": "Exploit Public-Facing Application",
+             "target": "internal-app", "used_at": _iso(now - timedelta(hours=18)),
+             "description": "Portal exploit attempt recorded by the exercise team."},
+            {"technique": "T1566", "name": "Phishing",
+             "target": "mail-relay", "used_at": _iso(now - timedelta(hours=16)),
+             "description": "Spear-phish attachment delivered to the mail relay operator."},
+        ],
+        "fired": [
+            {"technique": "T1133", "target": "vpn-hub",
+             "at": _iso(now - timedelta(hours=20)), "event_id": "demo-xexercise-1",
+             "source": "exercise telemetry", "note": "Correlated by indicator match."},
+            {"technique": "T1190", "target": "internal-app",
+             "at": _iso(now - timedelta(hours=18)), "event_id": "demo-news-sensor",
+             "source": "operator note",
+             "note": "Event exists on the board but is not correlated with the target."},
+            {"technique": "T1566", "target": "mail-relay",
+             "at": _iso(now - timedelta(hours=16)), "event_id": "demo-xexercise-missing",
+             "source": "operator note",
+             "note": "Event id not on the board; journal only."},
+        ],
+    }
+    write_text_atomic(
+        path, json.dumps(engagement, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+
+
 def _seed_memory(root: Path, now: datetime, raw_records: list[dict]) -> None:
     path = root / "data" / "memory" / "outcomes.jsonl"
     if not path.exists():
@@ -383,6 +432,11 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
                     "Provider reports a cut on the primary circuit serving office-fiber.example.invalid; no restoration time given.",
                     tags=["FIBER", "ISP", "OUTAGE"], entities=["office-fiber.example.invalid"],
                     hot=62, priv=True),
+        _norm_event("inbox", "demo-xexercise-1", now - timedelta(minutes=20 * 60), "cyber", "raw",
+                    "Exercise telemetry: T1133 remote service session against vpn-hub.example.invalid",
+                    "Authorized red-team exercise used a remote support tool against the VPN hub.",
+                    tags=["RED-TEAM", "T1133", "EXERCISE"], entities=["vpn-hub.example.invalid"],
+                    hot=38, priv=True),
     ]
     raw_records.extend(normal)
 
@@ -440,10 +494,11 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
 
     _seed_memory(root, now, raw_records)
     _seed_federation(root, now, normal)
+    _seed_engagements(root, now)
 
     return {"raw": len(rss_lines) + len(kev_lines), "health": len(rss_health) + len(kev_health) + len(check_lines),
             "sentinel": SENTINEL, "assets": len(SEED_ASSETS.splitlines()) - 1,
-            "asset_sentinel": ASSET_SENTINEL}
+            "asset_sentinel": ASSET_SENTINEL, "engagements": 1}
 
 
 def main(argv: list[str] | None = None) -> int:

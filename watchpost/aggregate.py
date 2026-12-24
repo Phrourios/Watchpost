@@ -14,6 +14,7 @@ from .consequence import assess as assess_consequences
 from .consequence import summary as consequence_summary
 from .config import Config, load_config
 from .correlate import correlate
+from .engagement import load_engagements, score_engagements
 from .federation import inbox_report as federation_inbox_report
 from .federation_keys import status_report as federation_status_report
 from .hits import build_hits
@@ -634,6 +635,10 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
     board["backtest_summary"] = backtest_result["summary"]
     board["calibration"] = backtest_result["calibration"]
     board["federation_status"] = federation_status_report(root)
+    engagements = load_engagements(root, inventory)
+    engagement_results, engagement_summary_payload = score_engagements(engagements, board)
+    board["engagements"] = engagement_results
+    board["engagement_summary"] = engagement_summary_payload
     wall = wall_payload(board, events, now_dt)
 
     write_json_atomic(root / "data" / "board.json", board)
@@ -655,6 +660,8 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "attack_paths": len(board["attack_paths"]),
         "incidents": len(board["incidents"]),
         "scenarios": len(board["scenarios"]),
+        "engagements": len(board["engagements"]),
+        "engagement_missed": board["engagement_summary"]["missed"],
         "memory_outcomes": board["memory_summary"]["outcomes"],
         "federation_inbox": board["federation"]["count"],
         "backtest_compared": board["backtest_summary"]["compared"],

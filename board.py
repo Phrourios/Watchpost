@@ -33,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         f"assessments={summary['assessments']} hits={summary['hits']} hit_summary={hit_summary} "
         f"attack_paths={summary['attack_paths']} "
         f"incidents={summary['incidents']} scenarios={summary['scenarios']} "
+        f"engagements={summary['engagements']} engagement_missed={summary['engagement_missed']} "
         f"memory_outcomes={summary['memory_outcomes']} federation_inbox={summary['federation_inbox']} "
         f"backtest_compared={summary['backtest_compared']} "
         f"events={summary['events']} rejected={summary['rejected']} build={summary['build']}"

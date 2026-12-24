@@ -25,10 +25,11 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 | Path | Job |
 |---|---|
 | `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
-| `server.py` | loopback static server with basic auth, kiosk token and strict headers |
+| `server.py` | loopback static server with basic auth, kiosk token, strict headers and the read-only query API (`docs/QUERY-API.md`) |
 | `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
-| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, and `scenarios/*.json` |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, and `scenarios/*.json`, `engagements/*.json` |
+| `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -65,6 +66,21 @@ See `docs/INVENTORY.md` for the columns, validation rules, import modes and
 correlation and consequence assumptions. The asset inventory is operator-only:
 no asset fields enter `wall.json` or the wall page.
 
+## Query CLI
+
+`bin/watchpost` answers "does this hit me" from the command line, reading
+`data/board.json` locally or a running server with `--url`:
+
+```bash
+./bin/watchpost query "kev matching prod"    # text search over hits
+./bin/watchpost asset edge-gw-01 --blast     # one asset report
+./bin/watchpost hits --kev --json            # KEV hits as JSON
+```
+
+Exit codes: 0 success, 1 query or server error, 2 argument misuse. Remote
+mode takes Basic auth from `WATCHPOST_USER` and `WATCHPOST_PASS`. Full
+reference: `docs/QUERY-API.md`.
+
 ## Attack paths and What-If
 
 Modeled attacker movement lives in `feeds/access.csv` (`from,to,technique,reason,source`
@@ -78,6 +94,23 @@ python3 tools/whatif.py --scenario feeds/scenarios/fiber-cut.json --json
 
 See `docs/CONSEQUENCE.md` for attack path semantics, compound incident grouping
 rules, scenario schema, intervention rules and limits.
+
+## Engagement journal
+
+Authorized operations live in `feeds/engagements/*.json`, one file per
+operation. Each file records the written authorization, the window, the target
+assets, the TTP uses tagged with ATT&CK technique ids and any fired detections.
+`board.py` scores every TTP use against the board and the ENGAGEMENTS view
+says plainly which uses Watchpost would have missed:
+
+```bash
+python3 tools/engagement.py list --root .
+python3 tools/engagement.py score edge-exercise --root .
+python3 tools/engagement.py template          # starter skeleton on stdout
+```
+
+See `docs/ENGAGEMENTS.md` for schema, validation, evidence rules, the score
+schema and the no-accuracy-claim caveat.
 
 ## Recovery, memory and federation
 

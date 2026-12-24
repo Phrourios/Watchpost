@@ -375,6 +375,62 @@ svg.assetmap .anode text.asub{fill:var(--dim);font-size:8px}
 .hit-path{color:var(--dimmer);font-size:9px;word-break:break-word}
 .spof-mark{border:1px solid var(--red);color:var(--red);font-size:8px;letter-spacing:.1em;padding:0 4px}
 
+/* ---------- engagement journal ---------- */
+.eng-kpis{grid-template-columns:repeat(5,1fr)}
+.eng-kpis .kpi .v{font-size:24px}
+.eng-cards{display:grid;gap:10px}
+.eng-card{border:1px solid var(--line2);background:var(--panel);padding:10px 12px;position:relative}
+.eng-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--line)}
+.eng-card.has-missed::before{background:var(--red)}
+.eng-card:hover{border-color:var(--cyan-dim)}
+.eng-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.eng-name{font-family:var(--sans);font-size:12px;letter-spacing:.1em;color:var(--text)}
+.eng-id{font-size:8.5px;color:var(--dimmer);letter-spacing:.08em}
+.eng-statusbadge{font-size:8.5px;letter-spacing:.1em;padding:1px 6px;border:1px solid var(--line2);color:var(--dim)}
+.eng-statusbadge.active{color:var(--cyan);border-color:var(--cyan-dim)}
+.eng-statusbadge.closed{color:var(--dimmer)}
+.eng-headline{margin-left:auto;font-size:9.5px;color:var(--amber);letter-spacing:.06em;white-space:nowrap}
+.eng-meta{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:6px;font-size:9.5px;letter-spacing:.04em}
+.eng-auth.on{color:var(--green)}
+.eng-auth.off{color:var(--amber)}
+.eng-window{color:var(--dim)}
+.eng-authtext{margin-top:5px;font-size:10px;color:var(--dim);line-height:1.4;word-break:break-word}
+.eng-targets{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.eng-scoreline{margin-top:7px;font-size:9.5px;color:var(--dim);letter-spacing:.06em}
+.eng-ttps{display:grid;gap:6px;margin-top:8px}
+.eng-ttp{border:1px solid var(--line2);background:var(--panel2);padding:6px 9px;border-left:2px solid var(--cyan-dim)}
+.eng-ttp.missed{border-left-color:var(--red)}
+.eng-ttp-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.eng-technique{font-family:var(--sans);font-size:11px;letter-spacing:.1em;color:var(--text)}
+.eng-tname{font-size:9.5px;color:var(--dim)}
+.eng-status{font-size:8.5px;letter-spacing:.1em;padding:1px 6px;border:1px solid var(--line2)}
+.eng-status.covered{color:var(--green);border-color:var(--green)}
+.eng-status.missed{color:var(--red);border-color:var(--red)}
+.eng-class{font-size:8.5px;letter-spacing:.1em;color:var(--dimmer)}
+.eng-class.observed{color:var(--cyan)}
+.eng-class.simulated{color:var(--amber)}
+.eng-when{font-size:8.5px;color:var(--dimmer);letter-spacing:.06em}
+.eng-missed{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-top:5px}
+.eng-missed-flag{font-family:var(--sans);font-size:10px;letter-spacing:.12em;color:var(--red)}
+.eng-missed-reason{font-size:9.5px;color:var(--red);line-height:1.4;flex:1;min-width:180px}
+.eng-desc{margin-top:5px;font-size:9.5px;color:var(--dim);line-height:1.4;word-break:break-word}
+.eng-ev{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;margin-top:5px;border:1px solid var(--line2);
+  background:var(--panel);padding:4px 8px;font-size:9.5px}
+.eng-ev-kind{font-family:var(--sans);font-size:8.5px;letter-spacing:.1em;color:var(--cyan);white-space:nowrap}
+.eng-ev.modeled .eng-ev-kind{color:var(--amber)}
+.eng-ev.fired .eng-ev-kind{color:var(--green)}
+.eng-ev-main{color:var(--text);word-break:break-word;flex:1;min-width:160px}
+.eng-ev-meta{color:var(--dimmer);letter-spacing:.04em;white-space:nowrap}
+.eng-ev.none-row{border-style:dashed}
+.eng-firedlist{display:grid;gap:6px;margin-top:9px}
+.eng-subhead{font-family:var(--sans);font-size:9px;letter-spacing:.12em;color:var(--dim)}
+.eng-fired{border:1px solid var(--line2);background:var(--panel2);padding:5px 9px}
+.eng-fired-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.eng-fired-state{font-family:var(--sans);font-size:8.5px;letter-spacing:.1em;padding:1px 6px;border:1px solid var(--line2);color:var(--dimmer)}
+.eng-fired.verified .eng-fired-state{color:var(--green);border-color:var(--green)}
+.eng-fired.unverified .eng-fired-state{color:var(--amber);border-color:var(--amber)}
+.eng-fired-reason{margin-top:4px;font-size:9px;color:var(--dim);letter-spacing:.04em}
+
 /* ---------- consequence (attack paths, compound incidents, what-if) ---------- */
 .consequence-kpis .kpi .v{font-size:24px}
 .consequence-kpis{grid-template-columns:repeat(4,1fr)}

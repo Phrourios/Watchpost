@@ -829,6 +829,120 @@ const calibrationRaw = (WP && isObj(WP.calibration)) ? WP.calibration :
 const calibration = normCalibration(calibrationRaw);
 const federationStatus = normFederationStatus(WP ? WP.federation_status : null);
 
+/* ---------------- engagement journal ---------------- */
+function normEngEvidence(ev){
+  if (!isObj(ev)) return null;
+  const type = strOr(ev.type, "");
+  if (type === "observed_event"){
+    return { type, classification: "OBSERVED", event_id: strOr(ev.event_id, ""),
+      title: strOr(ev.title, ""), ts: strOr(ev.ts, ""), rule: strOr(ev.rule, ""),
+      confidence: clamp01(ev.confidence), evidence: strOr(ev.evidence, "") };
+  }
+  if (type === "modeled_path"){
+    return { type, classification: "SIMULATED", entry: strOr(ev.entry, ""),
+      target: strOr(ev.target, ""), path: strList(ev.path),
+      depth: clampInt(ev.depth, 0, 99, 0), techniques: strList(ev.techniques) };
+  }
+  if (type === "verified_fired"){
+    return { type, classification: "OBSERVED", event_id: strOr(ev.event_id, ""),
+      title: strOr(ev.title, ""), at: strOr(ev.at, ""), note: strOr(ev.note, "") };
+  }
+  return null;
+}
+function normEngTtp(row){
+  if (!isObj(row)) return null;
+  const technique = strOr(row.technique, "").trim().toUpperCase();
+  if (!technique) return null;
+  const status = row.status === "covered" ? "covered" : (row.status === "missed" ? "missed" : "");
+  const missed = status === "missed" || (status !== "covered" && row.would_have_missed === true);
+  const cls = strOr(row.classification, "").trim().toUpperCase();
+  return {
+    technique,
+    name: strOr(row.name, ""),
+    target: strOr(row.target, ""),
+    used_at: strOr(row.used_at, ""),
+    description: strOr(row.description, ""),
+    status: missed ? "missed" : "covered",
+    classification: ["OBSERVED", "SIMULATED", "NONE"].includes(cls) ? cls : "NONE",
+    evidence: Array.isArray(row.evidence) ? row.evidence.map(normEngEvidence).filter(Boolean) : [],
+    would_have_missed: missed,
+    miss_reason: strOr(row.miss_reason, ""),
+  };
+}
+function normEngFired(row){
+  if (!isObj(row)) return null;
+  return {
+    technique: strOr(row.technique, "").trim().toUpperCase(),
+    target: strOr(row.target, ""),
+    at: strOr(row.at, ""),
+    event_id: strOr(row.event_id, ""),
+    source: strOr(row.source, ""),
+    note: strOr(row.note, ""),
+    verified: row.verified === true,
+    matched_ttp_indexes: Array.isArray(row.matched_ttp_indexes)
+      ? row.matched_ttp_indexes.map((x) => intOr(x, 0)) : [],
+    verification_reason: strOr(row.verification_reason, ""),
+  };
+}
+function normEngagement(row){
+  if (!isObj(row)) return null;
+  const id = strOr(row.id, "");
+  if (!id) return null;
+  const raw = isObj(row.score) ? row.score : {};
+  const status = strOr(row.status, "");
+  return {
+    id,
+    name: strOr(row.name, "") || id,
+    status: ["planned", "active", "closed"].includes(status) ? status : "planned",
+    authorization: strOr(row.authorization, ""),
+    started_at: strOr(row.started_at, ""),
+    ended_at: strOr(row.ended_at, ""),
+    targets: strList(row.targets),
+    notes: strOr(row.notes, ""),
+    ttps: Array.isArray(row.ttps) ? row.ttps.map(normEngTtp).filter(Boolean) : [],
+    fired: Array.isArray(row.fired) ? row.fired.map(normEngFired).filter(Boolean) : [],
+    score: {
+      ttp_uses: clampInt(raw.ttp_uses, 0, 99999, 0),
+      covered: clampInt(raw.covered, 0, 99999, 0),
+      missed: clampInt(raw.missed, 0, 99999, 0),
+      coverage_fraction: typeof raw.coverage_fraction === "number" && isFinite(raw.coverage_fraction)
+        ? raw.coverage_fraction : null,
+      fired_recorded: clampInt(raw.fired_recorded, 0, 99999, 0),
+      fired_verified: clampInt(raw.fired_verified, 0, 99999, 0),
+      fired_unverified: clampInt(raw.fired_unverified, 0, 99999, 0),
+      accuracy_claim: raw.accuracy_claim === true,
+      caveat: strOr(raw.caveat, ""),
+    },
+    headline: strOr(row.headline, ""),
+  };
+}
+function normEngagementSummary(s){
+  const raw = isObj(s) ? s : {};
+  return {
+    operations: clampInt(raw.operations, 0, 99999, 0),
+    ttp_uses: clampInt(raw.ttp_uses, 0, 99999, 0),
+    covered: clampInt(raw.covered, 0, 99999, 0),
+    missed: clampInt(raw.missed, 0, 99999, 0),
+    coverage_fraction: typeof raw.coverage_fraction === "number" && isFinite(raw.coverage_fraction)
+      ? raw.coverage_fraction : null,
+    by_technique: Array.isArray(raw.by_technique) ? raw.by_technique.filter(isObj).map((row) => ({
+      technique: strOr(row.technique, "").trim().toUpperCase(),
+      uses: clampInt(row.uses, 0, 99999, 0),
+      covered: clampInt(row.covered, 0, 99999, 0),
+      missed: clampInt(row.missed, 0, 99999, 0),
+    })).filter((row) => row.technique) : [],
+    fired_recorded: clampInt(raw.fired_recorded, 0, 99999, 0),
+    fired_verified: clampInt(raw.fired_verified, 0, 99999, 0),
+    fired_unverified: clampInt(raw.fired_unverified, 0, 99999, 0),
+    operations_with_missed: clampInt(raw.operations_with_missed, 0, 99999, 0),
+    accuracy_claim: raw.accuracy_claim === true,
+    caveat: strOr(raw.caveat, ""),
+  };
+}
+const engagements = ((WP && Array.isArray(WP.engagements)) ? WP.engagements : [])
+  .map(normEngagement).filter(Boolean);
+const engagementSummary = normEngagementSummary(WP ? WP.engagement_summary : null);
+
 
 /* ---------------- state ---------------- */
 const state = { view: "ops", q: "", cat: "all", dom: "all", rel: false, sort: { k: "ts", dir: -1 },
@@ -2372,6 +2486,128 @@ function viewBacktest(v){
   v.append(corrPanel);
 }
 
+/* ---------------- engagement journal ---------------- */
+function engGuardBanner(){
+  const caveat = engagementSummary.caveat ||
+    "Journal coverage is a review signal, not a detection accuracy claim.";
+  return el("div", { class: "backtest-guard" + (engagementSummary.accuracy_claim ? "" : " unvalidated"), role: "note" },
+    el("span", { class: "guard-badge", text: "NO ACCURACY CLAIM" }),
+    el("span", { class: "guard-item", text: "OPERATIONS: " + engagementSummary.operations }),
+    el("span", { class: "guard-item", text: "TTP USES: " + engagementSummary.ttp_uses }),
+    el("span", { class: "guard-item", text: "COVERED: " + engagementSummary.covered }),
+    el("span", { class: "guard-caveat", text: caveat }));
+}
+function engKpi(k, val, cls, sub){
+  return el("div", { class: "kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+}
+function engEvidenceRow(ev){
+  if (ev.type === "observed_event"){
+    const meta = [ev.event_id ? "EVENT " + ev.event_id : "", ev.ts || "",
+      ev.rule ? ev.rule + " " + ev.confidence.toFixed(2) : ""].filter(Boolean).join(" / ");
+    return el("div", { class: "eng-ev observed" },
+      el("span", { class: "eng-ev-kind", text: "OBSERVED EVENT" }),
+      el("span", { class: "eng-ev-main", text: ev.title || ev.event_id || "EVENT" }),
+      el("span", { class: "eng-ev-meta", text: meta }));
+  }
+  if (ev.type === "modeled_path"){
+    const chain = ev.path.length ? ev.path.join(" -> ") : ((ev.entry || "?") + " -> " + (ev.target || "?"));
+    return el("div", { class: "eng-ev modeled" },
+      el("span", { class: "eng-ev-kind", text: "MODELED PATH" }),
+      el("span", { class: "eng-ev-main", text: chain }),
+      el("span", { class: "eng-ev-meta", text: "DEPTH " + ev.depth + " / " + (ev.techniques.join(", ") || "NO TECHNIQUES") }));
+  }
+  const meta = [ev.at || "", ev.note].filter(Boolean).join(" / ");
+  return el("div", { class: "eng-ev fired" },
+    el("span", { class: "eng-ev-kind", text: "VERIFIED FIRED" }),
+    el("span", { class: "eng-ev-main", text: ev.event_id ? "EVENT " + ev.event_id : "JOURNAL ENTRY" }),
+    el("span", { class: "eng-ev-meta", text: meta }));
+}
+function engTtpRow(ttp){
+  return el("div", { class: "eng-ttp" + (ttp.would_have_missed ? " missed" : "") },
+    el("div", { class: "eng-ttp-head" },
+      el("span", { class: "eng-technique", text: ttp.technique }),
+      ttp.name ? el("span", { class: "eng-tname", text: ttp.name }) : null,
+      ttp.target ? assetChip(ttp.target) : null,
+      el("span", { class: "eng-status " + (ttp.would_have_missed ? "missed" : "covered"),
+        text: ttp.would_have_missed ? "MISSED" : "COVERED" }),
+      el("span", { class: "eng-class " + ttp.classification.toLowerCase(), text: ttp.classification }),
+      ttp.used_at ? el("span", { class: "eng-when", text: "USED " + fmtTimeOr(ttp.used_at) }) : null),
+    ttp.would_have_missed ? el("div", { class: "eng-missed" },
+      el("span", { class: "eng-missed-flag", text: "WOULD HAVE MISSED THIS" }),
+      el("span", { class: "eng-missed-reason", text: ttp.miss_reason ||
+        ("no correlated event, verified fired entry or modeled path covered " +
+          ttp.technique + " on " + ttp.target + " in the window") })) : null,
+    ttp.description ? el("div", { class: "eng-desc", text: ttp.description }) : null,
+    ...((ttp.evidence.length ? ttp.evidence.map(engEvidenceRow)
+      : [el("div", { class: "eng-ev none-row" }, el("span", { class: "eng-ev-meta", text: "NO EVIDENCE DETAIL" }))])));
+}
+function engFiredRow(row){
+  return el("div", { class: "eng-fired" + (row.verified ? " verified" : " unverified") },
+    el("div", { class: "eng-fired-head" },
+      el("span", { class: "eng-fired-state", text: row.verified ? "VERIFIED" : "UNVERIFIED" }),
+      el("span", { class: "eng-technique", text: row.technique }),
+      row.target ? assetChip(row.target) : null,
+      row.event_id ? el("span", { class: "eng-ev-meta", text: "EVENT " + row.event_id }) : null,
+      row.at ? el("span", { class: "eng-when", text: fmtTimeOr(row.at) }) : null),
+    el("div", { class: "eng-fired-reason", text: row.verification_reason || "NO VERIFICATION RECORDED" }),
+    row.note ? el("div", { class: "eng-desc", text: row.note }) : null);
+}
+function engCard(row){
+  const score = row.score;
+  const authPresent = !!row.authorization;
+  return el("div", { class: "eng-card" + (score.missed ? " has-missed" : "") },
+    el("div", { class: "eng-head" },
+      el("span", { class: "eng-name", text: row.name }),
+      el("span", { class: "eng-id", text: row.id }),
+      el("span", { class: "eng-statusbadge " + row.status, text: row.status.toUpperCase() }),
+      el("span", { class: "eng-headline", text: row.headline })),
+    el("div", { class: "eng-meta" },
+      el("span", { class: "eng-auth " + (authPresent ? "on" : "off"),
+        text: authPresent ? "WRITTEN AUTHORIZATION ON FILE" : "NO AUTHORIZATION RECORDED" }),
+      el("span", { class: "eng-window", text: "WINDOW " + (row.started_at || "?") + " .. " + (row.ended_at || "OPEN") }),
+      score.coverage_fraction !== null
+        ? el("span", { class: "eng-window", text: "COVERAGE " + score.coverage_fraction.toFixed(2) }) : null),
+    authPresent ? el("div", { class: "eng-authtext", text: row.authorization }) : null,
+    row.targets.length ? el("div", { class: "eng-targets" }, ...row.targets.map((id) => assetChip(id))) : null,
+    row.notes ? el("div", { class: "eng-desc", text: row.notes }) : null,
+    el("div", { class: "eng-scoreline", text: "TTP USES " + score.ttp_uses + " / COVERED " + score.covered +
+      " / MISSED " + score.missed + " / FIRED VERIFIED " + score.fired_verified + " OF " + score.fired_recorded }),
+    el("div", { class: "eng-ttps" }, ...(row.ttps.length ? row.ttps.map(engTtpRow)
+      : [el("div", { class: "none", text: "NO TTP USES RECORDED" })])),
+    row.fired.length ? el("div", { class: "eng-firedlist" },
+      el("div", { class: "eng-subhead", text: "FIRED JOURNAL (" + row.fired.length + ")" }),
+      ...row.fired.map(engFiredRow)) : null);
+}
+function viewEngagement(v){
+  v.append(engGuardBanner());
+  v.append(el("div", { class: "kpis eng-kpis" },
+    engKpi("OPERATIONS", String(engagementSummary.operations), "", "authorized operations"),
+    engKpi("TTP USES", String(engagementSummary.ttp_uses), "", "recorded technique uses"),
+    engKpi("COVERED", String(engagementSummary.covered), engagementSummary.covered ? "" : "warn",
+      "with evidence on the board"),
+    engKpi("MISSED", String(engagementSummary.missed), engagementSummary.missed ? "crit" : "",
+      "would have missed these"),
+    engKpi("FIRED VERIFIED", String(engagementSummary.fired_verified), "",
+      "of " + engagementSummary.fired_recorded + " fired entries")));
+  if (!engagements.length){
+    v.append(el("div", { class: "panel" },
+      el("div", { class: "plabel" }, "ENGAGEMENT JOURNAL", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO ENGAGEMENTS" }),
+        el("div", { class: "empty-sub",
+          text: "Add one JSON file per authorized operation under feeds/engagements/, then run board.py. The journal is an offline record: it never runs tools or touches targets." }))));
+    return;
+  }
+  v.append(el("div", { class: "panel" },
+    el("div", { class: "plabel" }, "ENGAGEMENT JOURNAL",
+      el("span", { class: "r", text: engagementSummary.operations + " OPERATIONS / " +
+        engagementSummary.missed + " MISSED TTP USES" })),
+    el("div", { class: "pad eng-cards" }, ...engagements.map(engCard))));
+}
+
 /* ---------------- wall ---------------- */
 function wallScenes(){
   const t = threatcon();
@@ -2450,6 +2686,7 @@ const VIEWS = [
   ["consequence", "CONSEQUENCE", "M3 10h4v4H3zM9 12l7-7h4M9 12l7 7h4M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"],
   ["memory", "MEMORY", "M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0v-1a3 3 0 0 0 0-6V7a4 4 0 0 0-4-4M8 8h8M8 12h8M8 16h8"],
   ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
+  ["engagement", "ENGAGEMENTS", "M9 3h6v3H9zM7 5h10v16H7zM9.5 11h5M9.5 15h3"],
   ["federation", "FEDERATION", "M12 3v6M12 15v6M3 12h6M15 12h6M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"],
 ];
 function buildNav(){
@@ -2478,6 +2715,7 @@ function buildNav(){
       else if (backtestSummary.skipped_lookahead) badge = el("span", { class: "badge warn", text: backtestSummary.skipped_lookahead + " SKIP" });
       else if (backtestComparisons.length) badge = el("span", { class: "badge warn", text: backtestComparisons.length + " CMP" });
     }
+    if (id === "engagement" && engagementSummary.missed) badge = el("span", { class: "badge crit", text: engagementSummary.missed + " MISSED" });
     const b = el("button", { "data-v": id, title: label }, el("span", { class: "num" }, pad(i + 1)), svgI(d),
       el("span", { class: "lbl", text: label }), badge);
     b.addEventListener("click", () => { location.hash = "#/" + id; route(); });
@@ -2525,6 +2763,7 @@ const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", t
   feeds: "FEED REGISTRY", status: "STATUS", archive: "ARCHIVE", assets: "ASSET GRAPH",
   hits: "ASSET HITS",
   consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
+  engagement: "ENGAGEMENT JOURNAL",
   federation: "FEDERATION INBOX", wall: "WALL" };
 function route(){
   const id = (location.hash.replace(/^#\//, "") || "ops").split("?")[0];
@@ -2551,6 +2790,7 @@ function render(){
     feeds: viewFeeds, status: viewStatus, archive: viewArchive, assets: viewAssets,
     hits: viewHits,
     consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
+    engagement: viewEngagement,
     federation: viewFederation }[state.view] || viewOps)(v);
   v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
   updateLocChip();
