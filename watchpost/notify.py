@@ -629,6 +629,16 @@ def _ascii_title(title: str) -> str:
     return safe[:200] or "Watchpost alert"
 
 
+def _escape_slack(text: str) -> str:
+    """Escape Slack control characters so feed text cannot mention anyone.
+
+    ``&`` is replaced first so the ``&`` introduced by ``&lt;``/``&gt;`` is not
+    double-escaped. This neutralizes ``<!channel>``, ``<!here>`` and ``<@..>``
+    syntax coming from untrusted titles.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _build_request(route: dict, alert: dict, env: dict) -> tuple[str, str, dict, bytes]:
     """Build (method, url, headers, body) for one route and alert."""
     text = format_message(alert)
@@ -644,11 +654,20 @@ def _build_request(route: dict, alert: dict, env: dict) -> tuple[str, str, dict,
         if token:
             headers["Authorization"] = f"Bearer {token}"
         return "POST", url, headers, text.encode("utf-8")
-    if kind in ("discord", "slack"):
+    if kind == "discord":
         url = (env.get(route["url_env"]) or "").strip()
-        key = "content" if kind == "discord" else "text"
-        limit = MAX_DISCORD_CHARS if kind == "discord" else MAX_SLACK_CHARS
-        body = json.dumps({key: _clip(text, limit)}, ensure_ascii=False).encode("utf-8")
+        # allowed_mentions parse [] keeps @everyone/@here and role/user mentions
+        # in untrusted feed titles from pinging anyone; the text is kept as-is.
+        body = json.dumps({"content": _clip(text, MAX_DISCORD_CHARS),
+                           "allowed_mentions": {"parse": []}},
+                          ensure_ascii=False).encode("utf-8")
+        return "POST", url, {"Content-Type": "application/json"}, body
+    if kind == "slack":
+        url = (env.get(route["url_env"]) or "").strip()
+        # Escape first, then clip, so the sent text never exceeds the Slack
+        # limit and control characters cannot form <!channel>/<!here> mentions.
+        body = json.dumps({"text": _clip(_escape_slack(text), MAX_SLACK_CHARS)},
+                          ensure_ascii=False).encode("utf-8")
         return "POST", url, {"Content-Type": "application/json"}, body
     if kind == "matrix":
         homeserver = (env.get(route["homeserver_env"]) or "").strip().rstrip("/")
@@ -768,7 +787,6 @@ def run_notify(root=".", now=None, dry_run=False, env=None, transport=None,
         return result
     transport = transport or _http_transport
     new_sent = {alert_id: dict(per_route) for alert_id, per_route in state["sent"].items()}
-    delivered: dict[str, set] = {}
     for alert in alerts:
         for route in active:
             if alert["trigger"] not in route["events"]:
@@ -782,15 +800,23 @@ def run_notify(root=".", now=None, dry_run=False, env=None, transport=None,
             outcome = deliver_alert(route, alert, transport, env)
             if outcome["ok"]:
                 new_sent.setdefault(alert["id"], {})[route["id"]] = _iso(moment)
-                delivered.setdefault(alert["id"], set()).add(route["id"])
                 result["deliveries"].append({
                     "route_id": outcome["route_id"], "alert_id": outcome["alert_id"],
                     "status": outcome["status"],
                 })
             else:
                 result["failures"].append(outcome)
-    # Advance baseline: unchanged and added assets always; changed assets only
-    # when at least one route received the alert this run.
+    # Active route ids subscribed to each trigger. A state change advances
+    # only when every subscribed route holds the alert in new_sent (already
+    # sent or delivered this run), so a failed route is retried next run while
+    # a succeeded route is skipped. With no subscribed route the change
+    # advances silently so it does not repeat forever.
+    subscribed = {
+        trigger: {route["id"] for route in active if trigger in route["events"]}
+        for trigger in TRIGGERS
+    }
+    # Advance baseline: unchanged and added assets always; a changed asset
+    # advances only when its alert reached every subscribed route.
     current_ids = set(plan["names"])
     new_baseline = {
         asset_id: criticality
@@ -798,17 +824,25 @@ def run_notify(root=".", now=None, dry_run=False, env=None, transport=None,
         if asset_id in current_ids
     }
     new_baseline.update(plan["crit_baseline"])
+    crit_routes = subscribed["asset_criticality_changed"]
     for change in plan["crit_changes"]:
-        if change["alert_id"] in delivered:
+        sent_routes = set(new_sent.get(change["alert_id"], {}))
+        if not crit_routes or crit_routes <= sent_routes:
             new_baseline[change["asset_id"]] = change["new"]
-    # Feed silence: activate on first successful delivery, clear on recovery.
+    # Feed silence: activate only when every subscribed route holds the alert
+    # (or no route subscribes); clear on recovery. A subscribed route that
+    # failed leaves the feed inactive so next run retries just that route.
     new_active = list(state["silent_active"])
     for feed_id in plan["silent_clear"]:
         if feed_id in new_active:
             new_active.remove(feed_id)
         new_sent.pop(f"feed_silent:{feed_id}", None)
+    silent_routes = subscribed["feed_silent"]
     for feed_id in plan["silent_add"]:
-        if f"feed_silent:{feed_id}" in delivered and feed_id not in new_active:
+        if feed_id in new_active:
+            continue
+        sent_routes = set(new_sent.get(f"feed_silent:{feed_id}", {}))
+        if not silent_routes or silent_routes <= sent_routes:
             new_active.append(feed_id)
     new_active.sort()
     new_state = {

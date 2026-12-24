@@ -917,7 +917,9 @@ def _analyze_http(config: dict, current: dict, previous: dict | None):
         error = row.get("error")
         url = row.get("url") or endpoint.get("url", "")
         headers = dict(row.get("headers") or {})
-        endpoint_findings = _header_findings(url, row)
+        # A failed fetch has no headers; header findings would be false
+        # "missing" claims, so error rows carry no findings.
+        endpoint_findings = [] if error else _header_findings(url, row)
         endpoint_changes: list[dict] = []
         prev_row = prev_rows.get(endpoint_id) or {}
         if previous is not None and error is None and prev_row.get("error") is None:

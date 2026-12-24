@@ -266,16 +266,24 @@ def _name_string(name) -> str:
 
 
 def _decode_cert_der(der: bytes) -> dict | None:
-    """Decode DER via the private C helper when it is available."""
+    """Decode DER via the private C helper when it is available.
+
+    The C helper reads PEM, so DER is converted with the pure-Python
+    base64 wrapper first; a bad DER raises ValueError there.
+    """
     module = getattr(ssl, "_ssl", None)
     decode = getattr(module, "_test_decode_cert", None) if module else None
     if decode is None:
         return None
+    try:
+        pem = ssl.DER_cert_to_PEM_cert(der)
+    except ValueError:
+        return None
     path: str | None = None
     try:
-        handle = tempfile.NamedTemporaryFile(suffix=".der", delete=False)
+        handle = tempfile.NamedTemporaryFile(suffix=".pem", delete=False, mode="w")
         path = handle.name
-        handle.write(der)
+        handle.write(pem)
         handle.close()
         decoded = decode(path)
         return decoded if isinstance(decoded, dict) else None

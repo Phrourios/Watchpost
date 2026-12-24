@@ -31,6 +31,22 @@ Licensed AGPL-3.0, Copyright 2026 Soteria Solutions LLC (see `LICENSE` and `NOTI
 
 ## Quick start
 
+### Try it in one command
+
+```bash
+python3 board.py --demo
+```
+
+Builds a fresh synthetic board in `.watchpost-demo/` (your repo feeds and data
+stay untouched), starts a loopback server on `127.0.0.1`, prints the URL and
+the demo login, and prints a 5-minute guided tour derived from the board
+itself. No network is needed. Ctrl-C stops the server; the demo directory is
+git-ignored and safe to delete. Options: `--no-serve` builds without starting
+the server, `--port 0` picks a free port, `--demo-dir PATH` builds somewhere
+else, and `--now ISO` makes the build deterministic.
+
+### Manual setup
+
 ```bash
 python3 tools/demo_data.py     # offline demo feeds and config
 python3 board.py               # build data/board.json, data/wall.json and the web pages
@@ -109,3 +125,9 @@ Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository 
 ## License
 
 AGPL-3.0, Copyright 2026 Soteria Solutions LLC. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+## Origin
+
+Watchpost started as my personal reconnaissance board. It kept me updated on events worldwide and in my own lane.
+
+I built it for myself, then released it so others could have working pipelines and safety. The code is my own work. I did not build it from or fork it from any current public offering.

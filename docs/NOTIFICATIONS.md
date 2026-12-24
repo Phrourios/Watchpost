@@ -96,8 +96,8 @@ with no active routes exits non-zero and leaves state untouched.
 | Kind | Request |
 |---|---|
 | ntfy | POST plain text body, `Title` header (ASCII safe), `Priority` header (5 critical, 4 warning), optional `Authorization: Bearer <token>` |
-| Discord | POST JSON `{"content": text}`, capped at 2000 chars |
-| Slack | POST JSON `{"text": text}`, capped at 4000 chars |
+| Discord | POST JSON `{"content": text, "allowed_mentions": {"parse": []}}`, capped at 2000 chars. `parse: []` keeps `@everyone`, `@here` and role/user mentions in untrusted titles from pinging anyone; the text is kept verbatim. |
+| Slack | POST JSON `{"text": text}`, capped at 4000 chars. `&`, `<` and `>` are escaped as `&amp;`, `&lt;` and `&gt;` before the cap is applied, so `<!channel>` and `<!here>` in a feed title stay literal text, not mentions, and the sent text never exceeds the limit. |
 | Matrix | POST JSON `{"msgtype": "m.text", "body": text}` to `{homeserver}/_matrix/client/v3/rooms/{urlquoted roomId}/send/m.room.message/{txnId}` with `Authorization: Bearer <token>`; `txnId` is deterministic per alert id |
 
 Messages are plain short text: one alert per message, no HTML, no private
@@ -125,10 +125,28 @@ and never write state.
 ## Retries and partial delivery
 
 Each route is attempted once per alert per run. A route that already received
-an alert is skipped. A failed route retries on the next run for the same
-alert. Baseline and silence state advance only when at least one route
-received the alert in that run, so a failed delivery retries with the same
+an alert is skipped through the `sent` state, so a retry carries the same
 alert id and the same content.
+
+Baseline and silence state advance per subscribed route, not per delivery. For
+each trigger the subscribers are the active routes whose `events` include it:
+
+- An `asset_criticality_changed` baseline advances only when every subscriber
+  holds that alert in `sent` (already sent or delivered this run). If one of
+  several routes fails the baseline is held, and the next run retries only the
+  failed route while the delivered route is skipped. When no route subscribes
+  to the trigger the baseline advances silently so the change does not repeat
+  forever.
+- A `feed_silent` feed becomes active, and stops re-alerting, only when every
+  subscriber holds the alert in `sent`, or when no route subscribes to
+  `feed_silent` (it then activates silently). A subscribed route that failed
+  leaves the feed inactive, so the next run retries only that route.
+- `new_kev_match` alerts have no baseline; they rely only on per-route `sent`
+  dedupe, so each route gets each alert once and a failed route retries.
+
+Because the advance condition is "every subscriber sent", a partial delivery
+never strands a failed route: the state simply does not move forward until all
+subscribed routes hold the alert.
 
 ## CLI
 

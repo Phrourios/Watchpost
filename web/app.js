@@ -3065,7 +3065,9 @@ function buildNav(){
       else if (hitsSorted.length) badge = el("span", { class: "badge warn", text: hitsSorted.length + " HITS" });
     }
     if (id === "opsec"){
-      const expFind = exposureSummary.findings + exposureSummary.certs_expired;
+      // summary.findings already includes cert_expired/cert_expiring/cert_error
+      // findings, so adding certs_expired here would double-count.
+      const expFind = exposureSummary.findings;
       if (expFind) badge = el("span", { class: "badge crit", text: expFind + " FIND" });
       else if (exposureSummary.certs_expiring) badge = el("span", { class: "badge warn", text: exposureSummary.certs_expiring + " WARN" });
     }

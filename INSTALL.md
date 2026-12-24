@@ -2,6 +2,24 @@
 
 Watchpost needs Python 3.11 or newer. Nothing else. No pip packages, no Node, no build step.
 
+## One-command demo
+
+```bash
+python3 board.py --demo
+```
+
+Builds a fresh synthetic board in `.watchpost-demo/`, starts a loopback server
+on `127.0.0.1`, prints the URL and the demo login, and prints a 5-minute
+guided tour derived from the board itself. Your repo feeds and data stay
+untouched: the demo copies the web shell into its own directory and seeds it
+with offline demo data. No network is needed. Ctrl-C stops the server.
+
+Options: `--no-serve` builds without starting the server, `--port 0` picks a
+free port, `--demo-dir PATH` builds somewhere other than `.watchpost-demo`,
+and `--now ISO` makes the build deterministic. The demo directory is
+git-ignored; delete it any time. The rest of this file covers the manual
+setup, timers and kiosk notes.
+
 ## Quick start
 
 ```bash

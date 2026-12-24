@@ -293,12 +293,16 @@ class TestOpsecStatic(unittest.TestCase):
                       'opsec: "OPSEC EXPOSURE"', "opsec: viewOpsec",
                       "OBSERVED // NO RISK SCORE", "feeds/exposure.json", "tools/exposure.py",
                       "NO OPSEC CONFIG", "NO SNAPSHOT YET",
-                      "exposureSummary.findings", "exposureSummary.certs_expired",
+                      "exposureSummary.findings",
                       "exposureSummary.certs_expiring",
                       "DNS / DOMAINS", "CERTIFICATE TRANSPARENTY", "HTTP ENDPOINTS",
                       "CERTIFICATES", "ASN PREFIXES", "CAPPED // SHOWING",
                       "INSECURE COOKIE", "NO RISK SCORE"):
             self.assertIn(token, js, token)
+        # The OPSEC badge counts findings only: summary.findings already
+        # includes the certificate findings, so certs_expired is not added.
+        self.assertIn("const expFind = exposureSummary.findings;", js)
+        self.assertNotIn("exposureSummary.findings + exposureSummary.certs_expired", js)
         for token in (".exposure-guard", ".exposure-guard .guard-badge",
                       ".exposure-guard .guard-caveat", ".exposure-kpis", ".exp-list",
                       ".exp-target-row", ".exp-target-lbl", ".exp-none", ".exp-card",

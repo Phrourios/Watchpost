@@ -11,6 +11,8 @@ import http.server
 import importlib.util
 import io
 import json
+import os
+import ssl
 import tempfile
 import threading
 import unittest
@@ -28,6 +30,7 @@ from watchpost.exposure import (
     snapshot_path,
 )
 from watchpost.exposure_net import (
+    _decode_cert_der,
     http_fetch,
     parse_asn_payload,
     parse_cert_timestamp,
@@ -307,6 +310,55 @@ class CertTimestampTests(unittest.TestCase):
     def test_unparseable_values_become_none(self):
         for value in ("garbage", "", None, 5, []):
             self.assertIsNone(parse_cert_timestamp(value))
+
+
+HAS_DECODE_HELPER = callable(
+    getattr(getattr(ssl, "_ssl", None), "_test_decode_cert", None))
+
+
+class DerCertDecodeTests(unittest.TestCase):
+    """_decode_cert_der converts DER to PEM before the C helper reads it.
+
+    The helper ``ssl._ssl._test_decode_cert`` only accepts PEM, so raw DER
+    must be wrapped first. Pure stdlib: no network, no openssl subprocess.
+    """
+
+    FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+    @unittest.skipUnless(HAS_DECODE_HELPER, "ssl._ssl._test_decode_cert unavailable")
+    def test_static_der_fixture_decodes_subject_and_not_after(self):
+        der = (self.FIXTURES / "test-cert.der").read_bytes()
+        decoded = _decode_cert_der(der)
+        self.assertIsInstance(decoded, dict)
+        # Subject is a tuple of groups of (key, value) pairs; flatten it.
+        flat = {key: value
+                for group in decoded.get("subject", ())
+                for key, value in group}
+        self.assertEqual(flat.get("commonName"), "watchpost-test.example")
+        self.assertEqual(flat.get("organizationName"), "Phrourios")
+        self.assertTrue(decoded.get("issuer"))
+        self.assertEqual(decoded.get("notAfter"), "Dec 21 05:08:14 2036 GMT")
+
+    @unittest.skipUnless(HAS_DECODE_HELPER, "ssl._ssl._test_decode_cert unavailable")
+    def test_der_matches_pem_fixture_decode(self):
+        # The DER path must yield the same fields as decoding the PEM
+        # fixture directly, proving the DER->PEM conversion is faithful.
+        der = (self.FIXTURES / "test-cert.der").read_bytes()
+        pem = (self.FIXTURES / "test-cert.pem").read_text()
+        from_der = _decode_cert_der(der)
+        handle = tempfile.NamedTemporaryFile(suffix=".pem", delete=False, mode="w")
+        handle.write(pem)
+        handle.close()
+        try:
+            from_pem = ssl._ssl._test_decode_cert(handle.name)
+        finally:
+            os.unlink(handle.name)
+        self.assertEqual(from_der, from_pem)
+
+    def test_invalid_der_returns_none_without_raising(self):
+        # Garbage DER fails the PEM decode and is swallowed as None.
+        self.assertIsNone(_decode_cert_der(b"not a certificate"))
+        self.assertIsNone(_decode_cert_der(b""))
 
 
 # ---------------------------------------------------------------- loopback HTTP

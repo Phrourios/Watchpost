@@ -165,6 +165,8 @@ class TestRoutePayloads(NotifyTestBase):
         self.assertIn("content", payload)
         self.assertLessEqual(len(payload["content"]), 2000)
         self.assertIn("KEV match", payload["content"])
+        # Untrusted feed titles cannot ping anyone: mentions are not parsed.
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
 
     def test_slack_payload(self):
         transport = FakeTransport()
@@ -174,6 +176,34 @@ class TestRoutePayloads(NotifyTestBase):
         payload = json.loads(call["data"].decode("utf-8"))
         self.assertIn("text", payload)
         self.assertLessEqual(len(payload["text"]), 4000)
+
+    def test_slack_escapes_mention_syntax(self):
+        hit = kev_hit()
+        hit["title"] = "R&D <!channel> <!here> @everyone <@U123>"
+        transport = FakeTransport()
+        self.run_notify(board_with(hit), env=SLACK_ENV, transport=transport)
+        text = json.loads(transport.calls[0]["data"].decode("utf-8"))["text"]
+        # Control characters are escaped; & in "R&D" becomes &amp;.
+        self.assertIn("&amp;", text)
+        self.assertIn("&lt;!channel&gt;", text)
+        self.assertIn("&lt;!here&gt;", text)
+        self.assertIn("&lt;@U123&gt;", text)
+        # No raw mention syntax survives.
+        self.assertNotIn("<!channel>", text)
+        self.assertNotIn("<!here>", text)
+        self.assertNotIn("<@U123>", text)
+        self.assertLessEqual(len(text), 4000)
+
+    def test_discord_blocks_mentions(self):
+        hit = kev_hit()
+        hit["title"] = "@everyone <!channel>"
+        transport = FakeTransport()
+        self.run_notify(board_with(hit), env=DISCORD_ENV, transport=transport)
+        payload = json.loads(transport.calls[0]["data"].decode("utf-8"))
+        # Text is kept verbatim; allowed_mentions stops it from pinging.
+        self.assertEqual(payload["allowed_mentions"], {"parse": []})
+        self.assertIn("@everyone", payload["content"])
+        self.assertIn("<!channel>", payload["content"])
 
     def test_matrix_payload_and_txn(self):
         transport = FakeTransport()
@@ -384,6 +414,99 @@ class TestTriggers(NotifyTestBase):
         retried = self.run_notify(board_with(assets=assets), env=NTFY_ENV)
         self.assertEqual(len(retried["deliveries"]), 1)
         self.assertEqual(self.read_state()["asset_baseline"]["gw-01"], 5)
+
+    def test_criticality_two_routes_one_fails_retries_then_advances(self):
+        self.write_config({"routes": [
+            {"id": "route-a", "kind": "ntfy", "url_env": "URL_A"},
+            {"id": "route-b", "kind": "ntfy", "url_env": "URL_B"},
+        ]})
+        env = {"URL_A": "https://alpha.test/t", "URL_B": "https://beta.test/t"}
+        assets = [{"id": "gw-01", "name": "gateway", "kind": "network",
+                   "criticality": 3}]
+        self.run_notify(board_with(assets=assets), env=env)
+        self.assertEqual(self.read_state()["asset_baseline"], {"gw-01": 3})
+        assets[0]["criticality"] = 5
+        # route-b fails, route-a delivers: the baseline must NOT advance yet.
+        failing = FakeTransport(fail_urls=("beta.test",))
+        second = self.run_notify(board_with(assets=assets), env=env,
+                                 transport=failing)
+        self.assertEqual(len(second["deliveries"]), 1)
+        self.assertEqual(second["deliveries"][0]["route_id"], "route-a")
+        self.assertEqual(len(second["failures"]), 1)
+        self.assertEqual(second["failures"][0]["route_id"], "route-b")
+        self.assertEqual(self.read_state()["asset_baseline"]["gw-01"], 3)
+        # Retry: route-a is skipped (already sent), route-b is retried, then
+        # the baseline advances.
+        third = self.run_notify(board_with(assets=assets), env=env)
+        self.assertEqual(len(third["skipped"]), 1)
+        self.assertEqual(third["skipped"][0]["route_id"], "route-a")
+        self.assertEqual(len(third["deliveries"]), 1)
+        self.assertEqual(third["deliveries"][0]["route_id"], "route-b")
+        self.assertEqual(self.read_state()["asset_baseline"]["gw-01"], 5)
+
+    def test_criticality_no_subscribed_route_advances_silently(self):
+        # Only a feed_silent route exists; the criticality change still
+        # advances the baseline so the alert does not repeat forever.
+        self.write_config({"routes": [
+            {"id": "fs-only", "kind": "ntfy", "url_env": "URL_FS",
+             "events": ["feed_silent"]},
+        ]})
+        env = {"URL_FS": "https://fs.test/t"}
+        assets = [{"id": "gw-01", "name": "gateway", "kind": "network",
+                   "criticality": 3}]
+        self.run_notify(board_with(assets=assets), env=env)
+        self.assertEqual(self.read_state()["asset_baseline"], {"gw-01": 3})
+        assets[0]["criticality"] = 5
+        second = self.run_notify(board_with(assets=assets), env=env)
+        self.assertEqual(len(second["alerts"]), 1)
+        self.assertEqual(second["alerts"][0]["trigger"],
+                         "asset_criticality_changed")
+        self.assertEqual(len(second["deliveries"]), 0)
+        self.assertEqual(self.read_state()["asset_baseline"]["gw-01"], 5)
+        third = self.run_notify(board_with(assets=assets), env=env)
+        self.assertEqual(third["alerts"], [])
+
+    def test_feed_silent_two_routes_one_fails_retries_then_activates(self):
+        self.write_config({"routes": [
+            {"id": "route-a", "kind": "ntfy", "url_env": "URL_A"},
+            {"id": "route-b", "kind": "ntfy", "url_env": "URL_B"},
+        ]})
+        env = {"URL_A": "https://alpha.test/t", "URL_B": "https://beta.test/t"}
+        feed = {"id": "kev", "name": "CISA KEV", "ageMin": 400}
+        # route-b fails, route-a delivers: the feed must NOT activate yet.
+        failing = FakeTransport(fail_urls=("beta.test",))
+        first = self.run_notify(board_with(feeds=[feed]), env=env,
+                                transport=failing)
+        self.assertEqual(len(first["deliveries"]), 1)
+        self.assertEqual(first["deliveries"][0]["route_id"], "route-a")
+        self.assertEqual(len(first["failures"]), 1)
+        self.assertEqual(first["failures"][0]["route_id"], "route-b")
+        self.assertEqual(self.read_state()["silent_active"], [])
+        # Retry: route-a skipped, route-b retried, then the feed activates.
+        second = self.run_notify(board_with(feeds=[feed]), env=env)
+        self.assertEqual(len(second["skipped"]), 1)
+        self.assertEqual(second["skipped"][0]["route_id"], "route-a")
+        self.assertEqual(len(second["deliveries"]), 1)
+        self.assertEqual(second["deliveries"][0]["route_id"], "route-b")
+        self.assertEqual(self.read_state()["silent_active"], ["kev"])
+
+    def test_feed_silent_no_subscribed_route_activates_silently(self):
+        # Only a new_kev_match route exists; the silent feed still activates
+        # so the alert does not repeat forever.
+        self.write_config({"routes": [
+            {"id": "kev-only", "kind": "ntfy", "url_env": "URL_KEV",
+             "events": ["new_kev_match"]},
+        ]})
+        env = {"URL_KEV": "https://kev.test/t"}
+        feed = {"id": "rss", "name": "News", "ageMin": 400}
+        first = self.run_notify(board_with(feeds=[feed]), env=env)
+        self.assertEqual(len(first["alerts"]), 1)
+        self.assertEqual(first["alerts"][0]["trigger"], "feed_silent")
+        self.assertEqual(len(first["deliveries"]), 0)
+        self.assertEqual(self.read_state()["silent_active"], ["rss"])
+        second = self.run_notify(board_with(feeds=[feed]), env=env)
+        self.assertEqual(second["alerts"], [])
+        self.assertEqual(self.read_state()["silent_active"], ["rss"])
 
     def test_added_and_removed_assets_update_baseline_silently(self):
         assets = [{"id": "gw-01", "name": "gateway", "kind": "network",

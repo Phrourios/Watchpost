@@ -338,6 +338,22 @@ class HttpTests(unittest.TestCase):
         ids = {finding["id"] for finding in report["http"]["portal"]["findings"]}
         self.assertIn("missing_hsts", ids)
 
+    def test_http_error_row_has_no_header_findings(self):
+        # A failed fetch has empty headers; without the error guard the
+        # analyzer would report false missing_hsts / missing_csp findings.
+        current = snap("2026-02-01T00:00:00Z", http={"portal": {
+            "url": "https://portal.example.com/", "status": None, "headers": {},
+            "set_cookie_insecure": False, "error": "connection refused"}})
+        report = analyze_exposure(self._config(), current)
+        portal = report["http"]["portal"]
+        self.assertEqual(portal["error"], "connection refused")
+        self.assertEqual(portal["findings"], [])
+        self.assertEqual([finding["target"] for finding in report["findings"]
+                          if finding["target"] == "portal"], [])
+        # The error is still reported and counted; findings stay empty.
+        self.assertEqual(report["summary"]["errors"], 1)
+        self.assertEqual(report["summary"]["findings"], 0)
+
     def test_header_diff_added_changed_removed(self):
         previous = snap("2026-01-01T00:00:00Z", http={"portal": {
             "url": "https://portal.example.com/", "status": 200,

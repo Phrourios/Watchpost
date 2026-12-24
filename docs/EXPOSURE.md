@@ -194,7 +194,7 @@ by id. Nine fixed rules:
 
 Days remaining are recomputed by flooring `(not_after - report now) / 86400`
 whenever `not_after` parses; otherwise the stored value stands. Status is
-`expired` when days remaining is at most 0, `expiring` when at most
+`expired` when days remaining is below zero, `expiring` when at most
 `cert_expiry_days`, `ok` above that, and `error` when the row carries a fetch
 error. Findings per certificate: `cert_error` (warning), `cert_expired`
 (critical) and `cert_expiring` (warning, naming the threshold). A status
@@ -215,7 +215,10 @@ Every fetch failure is recorded as a sanitized error string on the affected
 row and counted in `summary.errors`. Error strings carry only an exception
 class name or an HTTP status (`HTTPError:403`); they never carry URLs, query
 strings, tokens or raw exception messages. A target that errors still appears
-in its section with the error set, and its diffs are skipped.
+in its section with the error set, and its diffs are skipped. An HTTP
+endpoint error row carries no header findings: its headers are empty, so a
+missing-HSTS or similar finding would be false, and the analyzer emits none
+for that endpoint.
 
 ### Summary and caveat
 
@@ -284,7 +287,7 @@ baseline.
 
 ## UI
 
-The OPSEC view (nav key 10, crumb `OPSEC EXPOSURE`) shows:
+The OPSEC view (nav key 11, crumb `OPSEC EXPOSURE`) shows:
 
 - Six KPIs: targets, changes, findings, certificate status counts, CT entry
   count with new-since-previous, and fetch or parse errors.
@@ -294,8 +297,10 @@ The OPSEC view (nav key 10, crumb `OPSEC EXPOSURE`) shows:
   endpoints, certificates and ASN prefixes, each row labeled with its fixed
   level (`info`, `warning`, `critical`).
 
-The nav badge shows `N FIND` (critical) when findings plus expired
-certificates exist, otherwise `N WARN` (amber) when certificates are expiring.
+The nav badge shows `N FIND` (critical) when exposure findings exist,
+otherwise `N WARN` (amber) when certificates are expiring. Findings already
+include the certificate findings, so the badge does not add expired
+certificates on top of the findings count.
 The wall payload never carries exposure data: no domains, targets, snapshots
 or certificate values enter `wall.json` or the wall page.
 
