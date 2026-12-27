@@ -60,6 +60,54 @@ Each result carries:
 hours and not probabilities, that affected assets stay affected, and that the
 model does not prove a technique works in the environment.
 
+## Ranked interventions
+
+`watchpost/spread.py` also exposes
+`rank_interventions(inventory, edges, entries, interventions=(), budget=2, hours=72, apply_hour=0)`.
+It searches several interventions within a responder budget instead of
+comparing them one at a time.
+
+- `budget` is the responder budget in number of interventions, an integer
+  `0..MAX_BUDGET` (`0..12`), default `2`. It counts picks, not hours.
+- `interventions` use the What-If `prevent` and `protect` shape with the same
+  parsing, deduplication and `apply_hour` semantics as `spread_over_time`.
+  Applying an intervention twice equals applying it once.
+- The search is greedy. It starts from the no-intervention baseline and uses
+  `spread_over_time` for every trial. At each step it adds each unpicked
+  intervention to the already chosen set, scores the marginal change and
+  picks the highest score. It stops when the budget is reached or no
+  remaining intervention has a positive score. The rest are scored again
+  after each pick, so two interventions that cover the same path do not both
+  get credit.
+- Ties keep the canonical intervention order (`apply_hour`, `type`, `id`,
+  sorted assets, `name`, `assumption`), so two runs on the same input give the
+  same bytes.
+- The score order is final critical affected reduction, final affected
+  reduction, then delay reward. The delay reward is the sum over the timeline
+  of fewer affected assets per hour, which is asset-hours of delayed
+  compromise in model hours. A critical delay tie-break is tracked too. The
+  delay reward lets the ranking choose when nothing stops the spread inside
+  the horizon. `spread_effect(baseline, result)` exposes the same comparison
+  as `affected_reduction`, `critical_reduction`, `delay_hours` and
+  `critical_delay_hours`. All rewards are model hours and counts, not
+  probabilities.
+
+The result carries:
+
+- `classification`: `SIMULATED`, `hours`, `entries`, `apply_hour`, `budget`,
+  `picks_count`
+- `candidates`: canonical intervention rows
+- `baseline`: `affected_count`, `critical_affected`, `new_after_hour_zero`,
+  `first_spread_hour`
+- `picks`: one row per pick with `rank`, `id`, `name`, `type`, `assets`,
+  `assumption`, `apply_hour`, `marginal` and `cumulative` effect objects, and
+  `summary` counts
+- `outcome`: `selected_ids`, `unpicked_ids`, `remaining_budget` and the final
+  summary counts
+- `total`: the cumulative effect of the picked set against the baseline
+- `weights` and `assumptions` (including the greedy ranking assumption and
+  the reminder that rewards are not probabilities)
+
 ## Board and UI
 
 `board.py` runs the model over the assets correlated with active intelligence
@@ -67,29 +115,42 @@ model does not prove a technique works in the environment.
 `data/board.json`. `spread_summary` carries `hours`, `entries`, `affected`,
 `critical_affected`, `new_after_hour_zero` and `first_spread_hour`.
 
+Each scenario in `data/board.json` also carries `ranked`: the greedy search
+over that scenario's failures and interventions with the default budget 2 and
+72 hours.
+
 The authenticated CONSEQUENCE view shows a `SPREAD OVER TIME` panel with the
 `SIMULATED` label, the `NOT PROBABILITIES` note, `HOUR 0 = CURRENT STATE`, and
-the hourly rows for all 72 hours plus hour 0. The wall payload and wall page
-do not expose spread data: it contains inventory asset ids and criticality.
+the hourly rows for all 72 hours plus hour 0. Each What-If scenario card shows
+a `RANKED INTERVENTIONS` block with the budget, the picks in rank order, the
+marginal reduction counts and the delay reward in model hours. The wall
+payload and wall page do not expose spread or ranked intervention data: they
+contain inventory asset ids and criticality.
 
 ## CLI
 
 ```bash
 python3 tools/spread.py --root . --entry vpn-hub --hours 24 --json
 python3 tools/spread.py --root . --scenario feeds/scenarios/vpn-exploit.json --apply-hour 0 --json
+python3 tools/ranked.py --root . --scenario feeds/scenarios/vpn-exploit.json --budget 2 --json
+python3 tools/ranked.py --root . --budget 2
 ```
 
-Without `--scenario` or `--entry`, the CLI reads the entries from a built
-`data/board.json`. With `--scenario`, failures are the entries and the CLI
-prints the baseline plus each intervention variant with no ranking or best
-pick. Invalid input exits 1 with a clean `spread: error:` line.
+Without `--scenario` or `--entry`, `tools/spread.py` reads the entries from a
+built `data/board.json`. With `--scenario`, failures are the entries and
+`tools/spread.py` prints the baseline plus each intervention variant with no
+ranking or best pick; `tools/ranked.py` runs the ranked search instead. With
+`--scenario`, `tools/ranked.py` ranks one scenario; without it, the CLI ranks
+every JSON scenario in `feeds/scenarios`. It accepts `--budget`, `--hours`
+and `--apply-hour`. Invalid input exits 1 with a clean `spread: error:` or
+`ranked: error:` line.
 
 ## Limits
 
 - The weights need calibration against recorded outcomes before they are read
   as probabilities.
-- The model does not rank or search interventions. That is a separate roadmap
-  candidate.
+- The ranked search is greedy, not a global optimum search; it stops when the
+  budget is spent or no remaining intervention has a positive modeled score.
 - It does not prove an attack path works, and it does not model defensive
   resources, detection or partial service.
 - Interventions are operator-declared model assumptions, not executed changes.

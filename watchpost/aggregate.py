@@ -30,8 +30,9 @@ from .normalize import normalize_record
 from .providers import providers_report
 from .recovery import load_recovery, recovery_plan
 from .schema import SchemaError, validate_event
+from .spread import DEFAULT_BUDGET as SPREAD_BUDGET
 from .spread import DEFAULT_HOURS as SPREAD_HOURS
-from .spread import spread_over_time
+from .spread import rank_interventions, spread_over_time
 from .verify import verify_report
 from .whatif import evaluate_scenario, load_scenarios
 from .store import (
@@ -586,6 +587,14 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
     for row in load_scenarios(root, inventory):
         evaluated = evaluate_scenario(inventory, row)
         evaluated["recovery"] = recovery_plan(inventory, row, recovery_times)
+        evaluated["ranked"] = rank_interventions(
+            inventory,
+            access_edges,
+            row["failures"],
+            interventions=row["interventions"],
+            budget=SPREAD_BUDGET,
+            hours=SPREAD_HOURS,
+        )
         scenarios_payload.append(evaluated)
     scenario_summary_payload = {
         "count": len(scenarios_payload),

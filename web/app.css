@@ -533,6 +533,19 @@ details.assumptions summary{cursor:pointer;color:var(--dimmer);font-size:8.5px;l
 .spread-new{min-width:120px}
 .spread-new-list{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 
+/* ---------- ranked interventions (consequence what-if) ---------- */
+.ranked-block{margin-top:8px;padding-top:8px;border-top:1px solid var(--line2)}
+.ranked-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ranked-head .meta-lbl{color:var(--cyan)}
+.ranked-note{font-size:8.5px;letter-spacing:.06em;color:var(--amber);margin-top:4px}
+.ranked-wrap{margin-top:8px;overflow-x:auto}
+.ranked-table{min-width:520px;font-size:9.5px;width:100%}
+.ranked-table th{font-size:8px;padding:5px 7px;background:var(--panel2)}
+.ranked-table td{padding:4px 7px;vertical-align:top;border-top:1px solid var(--line2)}
+.ranked-row .iv-name{max-width:240px}
+.ranked-rank{font-family:var(--sans);letter-spacing:.08em;color:var(--cyan);white-space:nowrap}
+.ranked-delay{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
 /* ---------- recovery planning (scenario cards) ---------- */
 .recovery-block{margin-top:10px;border-top:1px solid var(--line2);padding-top:8px}
 .recovery-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

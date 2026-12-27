@@ -134,6 +134,7 @@ class TestStageIntegration(unittest.TestCase):
                 self.assertEqual(set(scenario), {
                     "id", "name", "description", "duration_min", "failures", "classification",
                     "baseline", "interventions", "best_intervention", "assumptions", "recovery",
+                    "ranked",
                 })
                 self.assertEqual(scenario["classification"], "SIMULATED")
                 baseline = scenario["baseline"]
