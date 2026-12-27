@@ -338,6 +338,79 @@ function normIntervention(iv){
     best: iv.best === true,
   };
 }
+function normRankedEffect(raw){
+  const r = isObj(raw) ? raw : {};
+  return {
+    affected_reduction: clampInt(r.affected_reduction, 0, 99999, 0),
+    critical_reduction: clampInt(r.critical_reduction, 0, 99999, 0),
+    delay_hours: clampInt(r.delay_hours, 0, 99999999, 0),
+    critical_delay_hours: clampInt(r.critical_delay_hours, 0, 99999999, 0),
+  };
+}
+function normRankedSummary(raw){
+  const r = isObj(raw) ? raw : {};
+  return {
+    affected_count: clampInt(r.affected_count, 0, 99999, 0),
+    critical_affected: clampInt(r.critical_affected, 0, 99999, 0),
+    new_after_hour_zero: clampInt(r.new_after_hour_zero, 0, 99999, 0),
+    first_spread_hour: nullableInt(r.first_spread_hour),
+  };
+}
+function normRankedCandidate(c){
+  if (!isObj(c)) return null;
+  const id = strOr(c.id, ""), name = strOr(c.name, "");
+  if (!id && !name) return null;
+  return {
+    id, name,
+    type: strOr(c.type, ""),
+    assets: strList(c.assets),
+    assumption: strOr(c.assumption, ""),
+    apply_hour: clampInt(c.apply_hour, 0, 720, 0),
+  };
+}
+function normRankedPick(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, ""), name = strOr(raw.name, "");
+  if (!id && !name) return null;
+  return {
+    rank: clampInt(raw.rank, 1, 9999, 1),
+    id, name,
+    type: strOr(raw.type, ""),
+    assets: strList(raw.assets),
+    assumption: strOr(raw.assumption, ""),
+    apply_hour: clampInt(raw.apply_hour, 0, 720, 0),
+    marginal: normRankedEffect(raw.marginal),
+    cumulative: normRankedEffect(raw.cumulative),
+    summary: normRankedSummary(raw.summary),
+  };
+}
+function normRanked(raw){
+  if (!isObj(raw)) return null;
+  const picks = Array.isArray(raw.picks) ? raw.picks.map(normRankedPick).filter(Boolean) : [];
+  const rawOutcome = isObj(raw.outcome) ? raw.outcome : {};
+  const rawWeights = isObj(raw.weights) ? raw.weights : {};
+  const note = strOr(rawWeights.note, "");
+  return {
+    classification: strOr(raw.classification, "").trim() || "SIMULATED",
+    hours: clampInt(raw.hours, 0, 720, 72),
+    apply_hour: clampInt(raw.apply_hour, 0, 720, 0),
+    entries: strList(raw.entries),
+    budget: clampInt(raw.budget, 0, 12, 2),
+    picks_count: clampInt(raw.picks_count, 0, 12, picks.length),
+    candidates: Array.isArray(raw.candidates) ? raw.candidates.map(normRankedCandidate).filter(Boolean) : [],
+    baseline: normRankedSummary(raw.baseline),
+    picks,
+    outcome: {
+      selected_ids: strList(rawOutcome.selected_ids),
+      unpicked_ids: strList(rawOutcome.unpicked_ids),
+      remaining_budget: clampInt(rawOutcome.remaining_budget, 0, 12, 0),
+      ...normRankedSummary(rawOutcome),
+    },
+    total: normRankedEffect(raw.total),
+    weights_note: note || "Modeled traversal hours, not probabilities.",
+    assumptions: strList(raw.assumptions),
+  };
+}
 function normScenario(sc){
   if (!isObj(sc)) return null;
   const id = strOr(sc.id, ""), name = strOr(sc.name, "");
@@ -358,6 +431,7 @@ function normScenario(sc){
     assumptions: strList(sc.assumptions),
     duration_min: durationMin,
     recovery: normRecovery(sc.recovery, durationMin),
+    ranked: normRanked(sc.ranked),
   };
 }
 function nullableInt(v){
@@ -2492,6 +2566,48 @@ function spreadBlock(){
   if (assump) box.append(assump);
   return box;
 }
+function rankedBlock(ranked){
+  if (!ranked) return null;
+  const box = el("div", { class: "ranked-block" },
+    el("div", { class: "ranked-head" },
+      el("span", { class: "meta-lbl", text: "RANKED INTERVENTIONS" }),
+      classBadge(ranked.classification || "SIMULATED"),
+      el("span", { class: "inc-stat", text: "BUDGET " + ranked.budget }),
+      el("span", { class: "inc-stat", text: ranked.picks.length + " PICKED" }),
+      el("span", { class: "inc-stat", text: "DELAY " + ranked.total.delay_hours + " H" })),
+    el("div", { class: "ranked-note",
+      text: "GREEDY SEARCH // SCORES RE-RUN AFTER EACH PICK // MODEL HOURS, NOT PROBABILITIES" }));
+  if (!ranked.picks.length){
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO RANKED PICKS WITHIN BUDGET" }));
+    return box;
+  }
+  const tb = el("tbody");
+  for (const pick of ranked.picks){
+    const m = pick.marginal;
+    tb.append(el("tr", { class: "ranked-row" },
+      el("td", { class: "ranked-rank", text: "#" + pick.rank }),
+      el("td", { class: "iv-name" },
+        el("div", { class: "iv-title" }, el("span", { text: pick.name || pick.id || "INTERVENTION" })),
+        pick.assumption ? el("div", { class: "iv-assumption", text: pick.assumption }) : null,
+        pick.assets.length ? el("div", { class: "iv-assets" },
+          ...pick.assets.map((id) => assetChip(id))) : null),
+      el("td", {}, pick.type ? el("span", { class: "tag", text: pick.type }) : el("span", { class: "none", text: "-" })),
+      el("td", { text: String(pick.summary.affected_count) }),
+      el("td", { class: pick.summary.critical_affected ? "crit-cell" : "",
+        text: String(pick.summary.critical_affected) }),
+      el("td", { class: "ranked-delay", text: "+" + m.delay_hours + " H" }),
+      el("td", { class: "reduction" + ((m.affected_reduction > 0 || m.critical_reduction > 0) ? " positive" : ""),
+        text: fmtSigned(m.affected_reduction) + " affected / " + fmtSigned(m.critical_reduction) + " critical" })));
+  }
+  box.append(el("div", { class: "ranked-wrap" },
+    el("table", { class: "ranked-table" },
+      el("thead", {}, el("tr", {}, ...["RANK", "INTERVENTION", "TYPE", "AFFECTED", "CRITICAL", "DELAY H", "MARGINAL"]
+        .map((h) => el("th", {}, h)))),
+      tb)));
+  const assump = assumptionBlock(ranked.assumptions, true);
+  if (assump) box.append(assump);
+  return box;
+}
 function viewConsequence(v){
   const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
     el("div", { class: "k", text: k }),
@@ -2682,6 +2798,8 @@ function viewConsequence(v){
               .map((h) => el("th", {}, h)))),
             tb)));
       }
+      const rk = rankedBlock(sc.ranked);
+      if (rk) card.append(rk);
       const rb = recoveryBlock(sc);
       if (rb) card.append(rb);
       list.append(card);

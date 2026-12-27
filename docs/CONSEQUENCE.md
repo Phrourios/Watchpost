@@ -161,18 +161,26 @@ the current state (the entry assets), the affected count never falls, a
 24-hour run matches the first 24 hours of a 72-hour run, interventions apply at
 a chosen hour with What-If `prevent`/`protect` semantics, and applying an
 intervention twice equals applying it once. The CONSEQUENCE view shows the
-hourly timeline and the `NOT PROBABILITIES` note. No ranked intervention
-search is implemented.
+hourly timeline and the `NOT PROBABILITIES` note.
+
+Ranked interventions (`rank_interventions` in `watchpost/spread.py`) add a
+greedy search that picks several interventions within a responder budget,
+re-scores the remaining candidates after each pick, and rewards delayed
+spread in model hours when nothing stops it. Each scenario in `board.json`
+carries its `ranked` result, and the What-If card shows a `RANKED
+INTERVENTIONS` block. All rewards stay `SIMULATED` model hours, not
+probabilities. See `docs/SPREAD.md`.
 
 ## Payload and wall boundary
 
 `data/board.json` gains `attack_paths`, `attack_summary`, `spread`,
 `spread_summary`, `incidents`, `incident_summary`, `scenarios`,
-`scenario_summary`, the per-scenario `recovery` plan, and the `memory` and
-`federation` sections on top of the asset and correlation fields in
-`docs/INVENTORY.md`. `data/wall.json` and the wall page do not gain any of
-them: asset internals, attack paths, spread timelines, incidents, scenarios,
-recovery, memory and federation stay behind the authenticated operator page.
+`scenario_summary`, the per-scenario `recovery` plan and `ranked`
+intervention search, and the `memory` and `federation` sections on top of the
+asset and correlation fields in `docs/INVENTORY.md`. `data/wall.json` and the
+wall page do not gain any of them: asset internals, attack paths, spread
+timelines, ranked interventions, incidents, scenarios, recovery, memory and
+federation stay behind the authenticated operator page.
 
 ## Confidence labels
 

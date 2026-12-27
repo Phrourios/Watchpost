@@ -22,6 +22,10 @@ DEFAULT_HOURS = 72
 MIN_HOURS = 0
 MAX_HOURS = 720
 
+DEFAULT_BUDGET = 2
+MIN_BUDGET = 0
+MAX_BUDGET = 12
+
 DEFAULT_WEIGHT_HOURS = 8
 
 # Modeled traversal hours per ATT&CK technique. These are graph time costs,
@@ -38,6 +42,13 @@ TECHNIQUE_WEIGHT_HOURS = {
 WEIGHTS_NOTE = (
     "Modeled traversal hours, not probabilities; calibrate against recorded "
     "outcomes before reading them as likelihoods."
+)
+
+RANKED_ASSUMPTION = (
+    "Ranking is greedy within the responder budget: each pick maximizes the next "
+    "marginal critical reduction, affected reduction, delayed asset-hours and "
+    "critical delayed asset-hours, in that order; all rewards are model hours "
+    "and counts, not probabilities."
 )
 
 INTERVENTION_TYPES = ("prevent", "protect")
@@ -98,6 +109,18 @@ def _validate_hour(value, label: str) -> int:
         or not MIN_HOURS <= value <= MAX_HOURS
     ):
         raise SpreadError(f"{label}: must be an integer {MIN_HOURS}..{MAX_HOURS}")
+    return value
+
+
+def _validate_budget(value) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not MIN_BUDGET <= value <= MAX_BUDGET
+    ):
+        raise SpreadError(
+            f"budget: must be an integer {MIN_BUDGET}..{MAX_BUDGET}"
+        )
     return value
 
 
@@ -373,16 +396,211 @@ def spread_over_time(
     }
 
 
+def _effect_key(effect: Mapping) -> tuple[int, int, int, int]:
+    return (
+        effect["critical_reduction"],
+        effect["affected_reduction"],
+        effect["delay_hours"],
+        effect["critical_delay_hours"],
+    )
+
+
+def spread_effect(baseline, result) -> dict:
+    """Measure the modeled benefit of a spread result against a baseline.
+
+    Reductions compare the final affected counts. The delay reward sums the
+    per-hour difference in affected counts across the whole timeline, which
+    is asset-hours of delayed compromise (model hours, not probabilities).
+    """
+    if not isinstance(baseline, Mapping) or not isinstance(result, Mapping):
+        raise SpreadError("spread_effect: baseline and result must be objects")
+    base_snaps = baseline.get("snapshots")
+    res_snaps = result.get("snapshots")
+    if (
+        not isinstance(base_snaps, list)
+        or not isinstance(res_snaps, list)
+        or not base_snaps
+        or not res_snaps
+    ):
+        raise SpreadError(
+            "spread_effect: baseline and result must carry snapshots"
+        )
+
+    def snapshot_counts(snap, label: str) -> tuple[int, int, int]:
+        if not isinstance(snap, Mapping):
+            raise SpreadError(f"spread_effect: invalid {label} snapshot")
+        hour = snap.get("hour")
+        affected = snap.get("affected_count")
+        critical = snap.get("critical_affected")
+        if (
+            isinstance(hour, bool)
+            or not isinstance(hour, int)
+            or isinstance(affected, bool)
+            or not isinstance(affected, int)
+            or isinstance(critical, bool)
+            or not isinstance(critical, int)
+        ):
+            raise SpreadError(f"spread_effect: invalid {label} snapshot")
+        return hour, affected, critical
+
+    result_by_hour: dict[int, tuple[int, int]] = {}
+    for snap in res_snaps:
+        hour, affected, critical = snapshot_counts(snap, "result")
+        result_by_hour[hour] = (affected, critical)
+    delay_hours = 0
+    critical_delay_hours = 0
+    base_last = None
+    for snap in base_snaps:
+        hour, affected, critical = snapshot_counts(snap, "baseline")
+        if hour not in result_by_hour:
+            raise SpreadError("spread_effect: snapshots have different hours")
+        res_affected, res_critical = result_by_hour[hour]
+        delay_hours += max(0, affected - res_affected)
+        critical_delay_hours += max(0, critical - res_critical)
+        base_last = (affected, critical)
+    if len(result_by_hour) != len(base_snaps) or base_last is None:
+        raise SpreadError("spread_effect: snapshots have different hours")
+    res_last = snapshot_counts(res_snaps[-1], "result")
+    return {
+        "affected_reduction": max(0, base_last[0] - res_last[1]),
+        "critical_reduction": max(0, base_last[1] - res_last[2]),
+        "delay_hours": delay_hours,
+        "critical_delay_hours": critical_delay_hours,
+    }
+
+
+def rank_interventions(
+    inventory,
+    edges,
+    entries,
+    interventions=(),
+    budget: int = DEFAULT_BUDGET,
+    hours: int = DEFAULT_HOURS,
+    apply_hour: int = 0,
+) -> dict:
+    """Greedily rank interventions over the spread model within a budget.
+
+    Each pick is the remaining intervention with the largest marginal score
+    when added to the already selected set, so overlapping interventions are
+    scored again after every pick. The score rewards critical and affected
+    reductions first, then delayed compromise in model hours.
+    """
+    budget = _validate_budget(budget)
+    baseline = spread_over_time(
+        inventory, edges, entries, hours=hours, apply_hour=apply_hour
+    )
+    assets = _assets_map(inventory)
+    known = {asset_id for asset_id in assets if isinstance(asset_id, str)}
+    candidates = _parse_interventions(interventions, known, apply_hour)
+    entry_ids = list(baseline["entries"])
+
+    selected: list[dict] = []
+    remaining = list(candidates)
+    current = baseline
+    picks: list[dict] = []
+    while len(picks) < budget and remaining:
+        best_row = None
+        best_trial = None
+        best_marginal = None
+        best_key = (0, 0, 0, 0)
+        for row in remaining:
+            trial = spread_over_time(
+                inventory,
+                edges,
+                entry_ids,
+                hours=hours,
+                interventions=selected + [row],
+                apply_hour=apply_hour,
+            )
+            marginal = spread_effect(current, trial)
+            key = _effect_key(marginal)
+            if key > best_key:
+                best_key = key
+                best_row = row
+                best_trial = trial
+                best_marginal = marginal
+        if best_row is None or best_trial is None or best_marginal is None:
+            break
+        selected.append(best_row)
+        remaining.remove(best_row)
+        current = best_trial
+        picks.append(
+            {
+                "rank": len(picks) + 1,
+                "id": best_row["id"],
+                "name": best_row["name"],
+                "type": best_row["type"],
+                "assets": list(best_row["assets"]),
+                "assumption": best_row["assumption"],
+                "apply_hour": best_row["apply_hour"],
+                "marginal": best_marginal,
+                "cumulative": spread_effect(baseline, current),
+                "summary": {
+                    "affected_count": current["summary"]["affected_count"],
+                    "critical_affected": current["summary"]["critical_affected"],
+                    "new_after_hour_zero": current["summary"]["new_after_hour_zero"],
+                    "first_spread_hour": current["summary"]["first_spread_hour"],
+                },
+            }
+        )
+
+    def summary_of(payload: Mapping) -> dict:
+        summary = payload["summary"]
+        return {
+            "affected_count": summary["affected_count"],
+            "critical_affected": summary["critical_affected"],
+            "new_after_hour_zero": summary["new_after_hour_zero"],
+            "first_spread_hour": summary["first_spread_hour"],
+        }
+
+    def candidate_row(row: Mapping) -> dict:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "type": row["type"],
+            "assets": list(row["assets"]),
+            "assumption": row["assumption"],
+            "apply_hour": row["apply_hour"],
+        }
+
+    return {
+        "classification": baseline["classification"],
+        "hours": baseline["hours"],
+        "entries": entry_ids,
+        "apply_hour": baseline["apply_hour"],
+        "budget": budget,
+        "picks_count": len(picks),
+        "candidates": [candidate_row(row) for row in candidates],
+        "baseline": summary_of(baseline),
+        "picks": picks,
+        "outcome": {
+            "selected_ids": [row["id"] for row in selected],
+            "unpicked_ids": [row["id"] for row in remaining],
+            "remaining_budget": budget - len(picks),
+            **summary_of(current),
+        },
+        "total": spread_effect(baseline, current),
+        "weights": baseline["weights"],
+        "assumptions": list(ASSUMPTIONS) + [RANKED_ASSUMPTION],
+    }
+
+
 __all__ = [
     "ASSUMPTIONS",
+    "DEFAULT_BUDGET",
     "DEFAULT_HOURS",
     "DEFAULT_WEIGHT_HOURS",
     "INTERVENTION_TYPES",
+    "MAX_BUDGET",
     "MAX_HOURS",
+    "MIN_BUDGET",
     "MIN_HOURS",
+    "RANKED_ASSUMPTION",
     "SpreadError",
     "TECHNIQUE_WEIGHT_HOURS",
     "WEIGHTS_NOTE",
     "edge_weight_hours",
+    "rank_interventions",
+    "spread_effect",
     "spread_over_time",
 ]
