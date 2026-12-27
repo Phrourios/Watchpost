@@ -30,6 +30,8 @@ from .normalize import normalize_record
 from .providers import providers_report
 from .recovery import load_recovery, recovery_plan
 from .schema import SchemaError, validate_event
+from .spread import DEFAULT_HOURS as SPREAD_HOURS
+from .spread import spread_over_time
 from .verify import verify_report
 from .whatif import evaluate_scenario, load_scenarios
 from .store import (
@@ -566,6 +568,17 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "max_depth": max((row["depth"] for row in attack_path_rows), default=0),
         "techniques": sorted({tech for row in attack_path_rows for tech in row["techniques"]}),
     }
+    spread_payload = spread_over_time(
+        inventory, access_edges, entry_ids, hours=SPREAD_HOURS
+    )
+    spread_summary_payload = {
+        "hours": spread_payload["hours"],
+        "entries": spread_payload["summary"]["entry_count"],
+        "affected": spread_payload["summary"]["affected_count"],
+        "critical_affected": spread_payload["summary"]["critical_affected"],
+        "new_after_hour_zero": spread_payload["summary"]["new_after_hour_zero"],
+        "first_spread_hour": spread_payload["summary"]["first_spread_hour"],
+    }
     incidents_payload = compound_incidents(assessments)
     incidents_summary = incident_summary(incidents_payload)
     recovery_times = load_recovery(root, inventory)
@@ -625,6 +638,8 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
         "providers_summary": providers_payload["summary"],
         "attack_paths": attack_path_rows,
         "attack_summary": attack_summary_payload,
+        "spread": spread_payload,
+        "spread_summary": spread_summary_payload,
         "incidents": incidents_payload,
         "incident_summary": incidents_summary,
         "scenarios": scenarios_payload,
