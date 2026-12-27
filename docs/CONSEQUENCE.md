@@ -151,15 +151,28 @@ schema exits 1 with a clean `whatif: error:` line.
 - Operational Memory and federation foundations are described in `docs/MEMORY.md`
   and `docs/FEDERATION.md`.
 
+## Spread over time
+
+`watchpost/spread.py` adds hour-by-hour modeled attack spread along
+`feeds/access.csv` over 72 hours (see `docs/SPREAD.md`). The model is labelled
+`SIMULATED`; its technique weights are modeled traversal hours, not
+probabilities, and need calibration against recorded outcomes. Hour 0 equals
+the current state (the entry assets), the affected count never falls, a
+24-hour run matches the first 24 hours of a 72-hour run, interventions apply at
+a chosen hour with What-If `prevent`/`protect` semantics, and applying an
+intervention twice equals applying it once. The CONSEQUENCE view shows the
+hourly timeline and the `NOT PROBABILITIES` note. No ranked intervention
+search is implemented.
+
 ## Payload and wall boundary
 
-`data/board.json` gains `attack_paths`, `attack_summary`, `incidents`,
-`incident_summary`, `scenarios`, `scenario_summary`, the per-scenario
-`recovery` plan, and the `memory` and `federation` sections on top of the asset
-and correlation fields in `docs/INVENTORY.md`. `data/wall.json` and the wall
-page do not gain any of them: asset internals, attack paths, incidents,
-scenarios, recovery, memory and federation stay behind the authenticated
-operator page.
+`data/board.json` gains `attack_paths`, `attack_summary`, `spread`,
+`spread_summary`, `incidents`, `incident_summary`, `scenarios`,
+`scenario_summary`, the per-scenario `recovery` plan, and the `memory` and
+`federation` sections on top of the asset and correlation fields in
+`docs/INVENTORY.md`. `data/wall.json` and the wall page do not gain any of
+them: asset internals, attack paths, spread timelines, incidents, scenarios,
+recovery, memory and federation stay behind the authenticated operator page.
 
 ## Confidence labels
 

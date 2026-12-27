@@ -436,6 +436,42 @@ function normRecovery(r, fallbackHorizon){
     assumptions: strList(r.assumptions),
   };
 }
+function normSpreadSnapshot(s){
+  if (!isObj(s)) return null;
+  const affected = strList(s.affected);
+  return {
+    hour: clampInt(s.hour, 0, 10000, 0),
+    affected,
+    affected_count: countOr(s.affected_count, affected.length),
+    critical_affected: clampInt(s.critical_affected, 0, 9999, 0),
+    new_affected: strList(s.new_affected),
+  };
+}
+function normSpread(r){
+  if (!isObj(r)) return null;
+  const snapshots = Array.isArray(r.snapshots) ? r.snapshots.map(normSpreadSnapshot).filter(Boolean) : [];
+  const rawSummary = isObj(r.summary) ? r.summary : {};
+  const rawWeights = isObj(r.weights) ? r.weights : {};
+  const entries = strList(r.entries);
+  const last = snapshots.length ? snapshots[snapshots.length - 1] : null;
+  const note = strOr(rawWeights.note, "");
+  return {
+    classification: strOr(r.classification, "").trim() || "SIMULATED",
+    hours: clampInt(r.hours, 0, 720, 72),
+    entries,
+    apply_hour: clampInt(r.apply_hour, 0, 720, 0),
+    snapshots,
+    weights_note: note || "Modeled traversal hours, not probabilities.",
+    assumptions: strList(r.assumptions),
+    summary: {
+      entry_count: countOr(rawSummary.entry_count, entries.length),
+      affected_count: countOr(rawSummary.affected_count, last ? last.affected_count : 0),
+      critical_affected: clampInt(rawSummary.critical_affected, 0, 9999, last ? last.critical_affected : 0),
+      new_after_hour_zero: clampInt(rawSummary.new_after_hour_zero, 0, 9999, 0),
+      first_spread_hour: nullableInt(rawSummary.first_spread_hour),
+    },
+  };
+}
 function normMemoryComparison(c){
   if (!isObj(c)) return null;
   const outcomeId = strOr(c.outcome_id, ""), predictionId = strOr(c.prediction_id, "");
@@ -771,6 +807,15 @@ const scenarioSummary = (() => {
   };
 })();
 const bestPairs = new Set(scenarioSummary.best.map((r) => r.scenario_id + "|" + r.intervention_id));
+const spreadRaw = (WP && isObj(WP.spread) && Array.isArray(WP.spread.snapshots)) ? WP.spread : null;
+const spread = normSpread(spreadRaw);
+const spreadSummary = (spread && spread.summary) ? spread.summary : {
+  entry_count: 0,
+  affected_count: 0,
+  critical_affected: 0,
+  new_after_hour_zero: 0,
+  first_spread_hour: null,
+};
 const memoryRaw = (WP && isObj(WP.memory)) ? WP.memory : {};
 const memorySummaryRaw = (WP && isObj(WP.memory_summary)) ? WP.memory_summary : {};
 const memoryComparisons = (() => {
@@ -2395,6 +2440,58 @@ function recoveryBlock(sc){
   if (assump) box.append(assump);
   return box;
 }
+function spreadBlock(){
+  if (!spread) return null;
+  const box = el("div", { class: "spread-block" },
+    el("div", { class: "spread-head" },
+      el("span", { class: "meta-lbl", text: "SPREAD OVER TIME" }),
+      classBadge(spread.classification || "SIMULATED"),
+      el("span", { class: "inc-stat", text: spread.hours + " HOURS" }),
+      el("span", { class: "inc-stat", text: spreadSummary.affected_count + " AFFECTED" }),
+      el("span", { class: "inc-stat" + (spreadSummary.critical_affected ? " crit" : ""),
+        text: spreadSummary.critical_affected + " CRITICAL" })),
+    el("div", { class: "spread-note", text: "MODEL WEIGHTS ARE TRAVEL HOURS, NOT PROBABILITIES" }),
+    el("div", { class: "spread-note", text: "HOUR 0 = CURRENT STATE // SPREAD FOLLOWS feeds/access.csv" }));
+  if (spread.entries.length){
+    const shown = spread.entries.slice(0, 8);
+    box.append(el("div", { class: "spread-entries" },
+      el("span", { class: "meta-lbl", text: "ENTRIES" }),
+      ...shown.map((id) => assetChip(id)),
+      spread.entries.length > shown.length
+        ? el("span", { class: "hint", text: "+" + (spread.entries.length - shown.length) + " more" })
+        : null));
+  }
+  if (!spread.snapshots.length){
+    box.append(el("div", { class: "empty" },
+      el("div", { class: "empty-title", text: "NO SPREAD TIMELINE" }),
+      el("div", { class: "empty-sub", text: "Run board.py to model spread along feeds/access.csv." })));
+    return box;
+  }
+  const tb = el("tbody");
+  for (const row of spread.snapshots){
+    const shown = row.new_affected.slice(0, 4);
+    const extra = row.new_affected.length - shown.length;
+    tb.append(el("tr", { class: "spread-row" + (row.new_affected.length ? " new" : "") },
+      el("td", { class: "spread-hour", text: "T+" + row.hour + "H" }),
+      el("td", { class: "spread-count", text: String(row.affected_count) }),
+      el("td", { class: row.critical_affected ? "spread-crit crit-cell" : "spread-crit",
+        text: String(row.critical_affected) }),
+      el("td", { class: "spread-new" },
+        shown.length
+          ? el("span", { class: "spread-new-list" },
+              ...shown.map((id) => assetChip(id)),
+              extra > 0 ? el("span", { class: "hint", text: "+" + extra + " more" }) : null)
+          : el("span", { class: "none", text: "-" }))));
+  }
+  box.append(el("div", { class: "spread-wrap" },
+    el("table", { class: "spread-table" },
+      el("thead", {}, el("tr", {}, ...["HOUR", "AFFECTED", "CRITICAL", "NEW"]
+        .map((h) => el("th", {}, h)))),
+      tb)));
+  const assump = assumptionBlock(spread.assumptions, true);
+  if (assump) box.append(assump);
+  return box;
+}
 function viewConsequence(v){
   const kpi = (k, val, cls, sub) => el("div", { class: "kpi" },
     el("div", { class: "k", text: k }),
@@ -2450,6 +2547,9 @@ function viewConsequence(v){
     attackPanel.append(list);
   }
   v.append(attackPanel);
+
+  const spBlock = spreadBlock();
+  if (spBlock) v.append(el("div", { class: "panel consequence-spread" }, spBlock));
 
   const incidentPanel = el("div", { class: "panel consequence-incidents" },
     el("div", { class: "plabel" }, "COMPOUND INCIDENTS",

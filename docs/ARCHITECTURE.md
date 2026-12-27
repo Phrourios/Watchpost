@@ -99,7 +99,8 @@ The living asset graph (assets and dependency edges from `feeds/assets.csv` and
 format, correlation rules and consequence assumptions. Modeled attack paths
 (`feeds/access.csv`), compound incidents and What-If scenarios are described in
 `CONSEQUENCE.md`. Time-dependent recovery planning over `feeds/recovery.csv`
-is in `RECOVERY.md`, Operational Memory and the validation guard are in
+is in `RECOVERY.md`, hour-by-hour spread over `feeds/access.csv` is in
+`SPREAD.md`, Operational Memory and the validation guard are in
 `MEMORY.md`, historical backtesting and calibration bins are in `BACKTEST.md`,
 and the sanitized federation bundle and quarantine inbox are in
 `FEDERATION.md`. Peer keys and key-id bundles are in `FEDERATION-KEYS.md`, and

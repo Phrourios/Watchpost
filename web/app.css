@@ -515,6 +515,24 @@ details.assumptions summary{cursor:pointer;color:var(--dimmer);font-size:8.5px;l
 .reduction.positive{color:var(--green)}
 .crit-cell{color:var(--red)}
 
+
+/* ---------- spread over time (consequence) ---------- */
+.spread-block{padding:0}
+.spread-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.spread-head .meta-lbl{color:var(--cyan)}
+.spread-note{font-size:8.5px;letter-spacing:.06em;color:var(--amber);margin-top:4px}
+.spread-entries{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px}
+.spread-wrap{margin-top:8px;overflow-x:auto;max-height:320px;overflow-y:auto}
+.spread-table{min-width:420px;font-size:9.5px;width:100%}
+.spread-table th{font-size:8px;padding:5px 7px;position:sticky;top:0;background:var(--panel2)}
+.spread-table td{padding:4px 7px;vertical-align:top;border-top:1px solid var(--line2)}
+.spread-row.new{background:color-mix(in srgb,var(--cyan) 5%,transparent)}
+.spread-hour{font-family:var(--sans);letter-spacing:.08em;color:var(--cyan);white-space:nowrap}
+.spread-count{text-align:right;font-variant-numeric:tabular-nums}
+.spread-crit{text-align:right;font-variant-numeric:tabular-nums}
+.spread-new{min-width:120px}
+.spread-new-list{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+
 /* ---------- recovery planning (scenario cards) ---------- */
 .recovery-block{margin-top:10px;border-top:1px solid var(--line2);padding-top:8px}
 .recovery-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
