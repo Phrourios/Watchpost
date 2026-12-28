@@ -149,6 +149,70 @@ def valid_outcome(**overrides):
     return data
 
 
+def spread_result(hours=24):
+    return {
+        "classification": "SIMULATED",
+        "hours": hours,
+        "entries": ["fiber"],
+        "apply_hour": 0,
+        "interventions": [],
+        "weights": {
+            "unit": "hours",
+            "note": (
+                "Modeled traversal hours, not probabilities; calibrate against "
+                "recorded outcomes before reading them as likelihoods."
+            ),
+        },
+        "snapshots": [
+            {
+                "hour": 0,
+                "affected": ["fiber"],
+                "affected_count": 1,
+                "critical_affected": 1,
+                "new_affected": ["fiber"],
+            },
+            {
+                "hour": 3,
+                "affected": ["fiber", "vpn"],
+                "affected_count": 2,
+                "critical_affected": 2,
+                "new_affected": ["vpn"],
+            },
+            {
+                "hour": hours,
+                "affected": ["fiber", "vpn", "db"],
+                "affected_count": 3,
+                "critical_affected": 2,
+                "new_affected": ["db"],
+            },
+        ],
+        "summary": {
+            "entry_count": 1,
+            "affected_count": 3,
+            "critical_affected": 2,
+            "new_after_hour_zero": 2,
+            "first_spread_hour": 3,
+        },
+        "assumptions": [
+            "Hour 0 is the current state.",
+            "Weights are modeled traversal hours, not probabilities.",
+        ],
+    }
+
+
+def spread_board(hours=24):
+    return {
+        "generated_at": RECORDED_AT,
+        "scenarios": [
+            {
+                "id": "fiber-spread",
+                "failures": ["fiber"],
+                "spread": spread_result(hours),
+            }
+        ],
+    }
+
+
 class SnapshotTests(unittest.TestCase):
     def test_snapshot_all_kinds_and_exact_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -345,6 +409,241 @@ class SnapshotTests(unittest.TestCase):
                 "scenarios": [{"id": ""}],
             }
             self.assertEqual(snapshot_board(root, board), [])
+
+
+class SpreadMemoryTests(unittest.TestCase):
+    def test_spread_snapshot_schema_id_and_dedupe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = snapshot_board(root, spread_board())
+            self.assertEqual(
+                [row["kind"] for row in records], ["whatif", "spread"]
+            )
+            spread = next(row for row in records if row["kind"] == "spread")
+            self.assertEqual(set(spread), PREDICTION_KEYS)
+            self.assertRegex(spread["id"], r"^PRED-[0-9a-f]{12}$")
+            self.assertEqual(spread["subject_id"], "fiber-spread")
+            self.assertEqual(spread["recorded_at"], RECORDED_AT)
+            self.assertEqual(spread["classification"], "SIMULATED")
+            self.assertIsNone(spread["confidence"])
+            self.assertEqual(spread["predicted_affected"], ["db", "fiber", "vpn"])
+            self.assertEqual(spread["predicted_critical"], 2)
+            self.assertEqual(
+                spread["observed"],
+                {
+                    "scenario_id": "fiber-spread",
+                    "hours": 24,
+                    "apply_hour": 0,
+                    "entries": ["fiber"],
+                },
+            )
+            self.assertEqual(
+                set(spread["inferred"]),
+                {"hour", "final_affected", "summary", "weights_note"},
+            )
+            self.assertEqual(spread["inferred"]["hour"], 24)
+            self.assertEqual(
+                spread["inferred"]["final_affected"], ["db", "fiber", "vpn"]
+            )
+            self.assertEqual(
+                spread["inferred"]["summary"],
+                {
+                    "entry_count": 1,
+                    "affected_count": 3,
+                    "critical_affected": 2,
+                    "new_after_hour_zero": 2,
+                    "first_spread_hour": 3,
+                },
+            )
+            self.assertIn(
+                "not probabilities", spread["inferred"]["weights_note"].lower()
+            )
+            self.assertEqual(
+                spread["assumptions"],
+                [
+                    "Hour 0 is the current state.",
+                    "Weights are modeled traversal hours, not probabilities.",
+                ],
+            )
+            basis = {
+                "kind": "spread",
+                "subject_id": "fiber-spread",
+                "predicted_affected": ["db", "fiber", "vpn"],
+                "predicted_critical": 2,
+                "assumptions": spread["assumptions"],
+                "confidence": None,
+            }
+            expected = "PRED-" + hashlib.sha256(
+                json.dumps(
+                    basis,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            self.assertEqual(spread["id"], expected)
+
+            again = snapshot_board(root, spread_board())
+            self.assertEqual(
+                sorted(row["id"] for row in again),
+                sorted(row["id"] for row in records),
+            )
+            self.assertEqual(len(load_predictions(root)), 2)
+
+            edited = spread_board()
+            edited["scenarios"][0]["spread"]["snapshots"][-1]["affected"] = [
+                "fiber",
+                "vpn",
+                "db",
+                "web",
+            ]
+            edited["scenarios"][0]["spread"]["summary"]["affected_count"] = 4
+            changed = snapshot_board(
+                root, edited, recorded_at="2026-12-24T00:00:00Z"
+            )
+            new_spread = next(
+                row for row in changed if row["kind"] == "spread"
+            )
+            self.assertNotEqual(new_spread["id"], spread["id"])
+            self.assertEqual(
+                new_spread["predicted_affected"],
+                ["db", "fiber", "vpn", "web"],
+            )
+            loaded = {row["id"]: row for row in load_predictions(root)}
+            self.assertIn(spread["id"], loaded)
+            self.assertIn(new_spread["id"], loaded)
+            self.assertEqual(loaded[spread["id"]]["predicted_affected"],
+                             ["db", "fiber", "vpn"])
+
+    def test_invalid_spread_prediction_records_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good = next(
+                row
+                for row in snapshot_board(root, spread_board())
+                if row["kind"] == "spread"
+            )
+            bad_rows = []
+            bad_conf = json.loads(json.dumps(good))
+            bad_conf["confidence"] = 0.5
+            bad_rows.append(bad_conf)
+            bad_class = json.loads(json.dumps(good))
+            bad_class["classification"] = "INFERRED"
+            bad_rows.append(bad_class)
+            bad_id = json.loads(json.dumps(good))
+            bad_id["id"] = "PRED-000000000000"
+            bad_rows.append(bad_id)
+            bad_note = json.loads(json.dumps(good))
+            del bad_note["inferred"]["weights_note"]
+            bad_rows.append(bad_note)
+            bad_final = json.loads(json.dumps(good))
+            bad_final["inferred"]["final_affected"] = ["fiber"]
+            bad_rows.append(bad_final)
+            bad_subject = json.loads(json.dumps(good))
+            bad_subject["observed"]["scenario_id"] = "other"
+            bad_rows.append(bad_subject)
+            bad_hours = json.loads(json.dumps(good))
+            bad_hours["observed"]["hours"] = True
+            bad_rows.append(bad_hours)
+
+            memory_dir = root / "data" / "memory"
+            path = memory_dir / "predictions.jsonl"
+            lines = [json.dumps(good, sort_keys=True)] + [
+                json.dumps(row, sort_keys=True) for row in bad_rows
+            ]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            loaded = load_predictions(root)
+            self.assertEqual([row["id"] for row in loaded], [good["id"]])
+
+            malformed = {
+                "generated_at": RECORDED_AT,
+                "scenarios": [
+                    {"id": "bad-one", "spread": "nope"},
+                    {"id": "bad-two", "spread": {"snapshots": []}},
+                    {"id": "bad-three", "spread": {"snapshots": [{"hour": 1}]}},
+                ],
+            }
+            records = snapshot_board(root / "other", malformed)
+            self.assertEqual([row["kind"] for row in records], ["whatif", "whatif", "whatif"])
+
+    def test_spread_outcome_kind_and_report_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = snapshot_board(root, spread_board())
+            spread = next(row for row in records if row["kind"] == "spread")
+            record_outcomes(
+                root,
+                [
+                    valid_outcome(
+                        id="o-match",
+                        kind="spread",
+                        subject_id="fiber-spread",
+                        observed_at="2026-12-23T15:00:00Z",
+                        actual_affected=["vpn", "db", "fiber"],
+                    ),
+                    valid_outcome(
+                        id="o-miss",
+                        kind="spread",
+                        subject_id="fiber-spread",
+                        observed_at="2026-12-23T16:00:00Z",
+                        actual_affected=["fiber", "web"],
+                        prediction_id=spread["id"],
+                    ),
+                ],
+            )
+            result = report(root, min_sample=1)
+            comparison = {
+                row["outcome_id"]: row for row in result["comparisons"]
+            }
+            self.assertEqual(comparison["o-match"]["status"], "match")
+            self.assertEqual(comparison["o-match"]["prediction_id"], spread["id"])
+            self.assertEqual(comparison["o-match"]["kind"], "spread")
+            self.assertEqual(
+                comparison["o-match"]["predicted_affected"],
+                ["db", "fiber", "vpn"],
+            )
+            self.assertEqual(comparison["o-miss"]["status"], "mismatch")
+            self.assertEqual(comparison["o-miss"]["missed_affected"], ["web"])
+            self.assertEqual(
+                comparison["o-miss"]["false_affected"], ["db", "vpn"]
+            )
+            self.assertEqual(
+                [(row["outcome_id"], row["type"], row["asset_id"])
+                 for row in result["corrections"]],
+                [
+                    ("o-miss", "false_impact", "db"),
+                    ("o-miss", "false_impact", "vpn"),
+                    ("o-miss", "missed_impact", "web"),
+                ],
+            )
+            for row in result["corrections"]:
+                self.assertIs(row["review_only"], True)
+                self.assertEqual(row["kind"], "spread")
+            self.assertEqual(result["summary"]["compared"], 2)
+            self.assertEqual(result["summary"]["matched"], 1)
+            self.assertIs(result["summary"]["accuracy_claim"], False)
+            self.assertNotIn("%", json.dumps(result["summary"]))
+
+    def test_old_records_still_load_with_spread_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = snapshot_board(root, toy_board())
+            new = snapshot_board(root, spread_board())
+            loaded = load_predictions(root)
+            self.assertEqual(len(loaded), len(old) + len(new))
+            self.assertEqual(
+                [row["kind"] for row in old],
+                ["consequence", "incident", "whatif"],
+            )
+            by_kind = {}
+            for row in loaded:
+                by_kind.setdefault(row["kind"], 0)
+                by_kind[row["kind"]] += 1
+            self.assertEqual(by_kind["consequence"], 1)
+            self.assertEqual(by_kind["incident"], 1)
+            self.assertEqual(by_kind["whatif"], 2)
+            self.assertEqual(by_kind["spread"], 1)
 
 
 class MalformedStoreTests(unittest.TestCase):
@@ -837,6 +1136,45 @@ class CliTests(unittest.TestCase):
             stored = load_outcomes(root)
             first = next(row for row in stored if row["id"] == "cli-o1")
             self.assertEqual(first["observed_at"], "2026-12-23T12:00:00Z")
+
+    def test_cli_spread_snapshot_outcome_and_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            (root / "data" / "board.json").write_text(
+                json.dumps(spread_board()), encoding="utf-8"
+            )
+            snap = self.run_cli("snapshot", "--root", str(root))
+            self.assertEqual(snap.returncode, 0, snap.stderr)
+            self.assertIn("records=2", snap.stdout)
+            self.assertIn("total=2", snap.stdout)
+
+            outcome_file = root / "spread-outcome.json"
+            outcome_file.write_text(
+                json.dumps(
+                    valid_outcome(
+                        id="cli-spread-1",
+                        kind="spread",
+                        subject_id="fiber-spread",
+                        observed_at="2026-12-23T15:00:00Z",
+                        actual_affected=["db", "fiber", "vpn"],
+                    )
+                ),
+                encoding="utf-8",
+            )
+            rec = self.run_cli(
+                "outcome", "--root", str(root), "--file", str(outcome_file)
+            )
+            self.assertEqual(rec.returncode, 0, rec.stderr)
+            self.assertIn("records=1", rec.stdout)
+
+            rep = self.run_cli("report", "--root", str(root), "--json")
+            self.assertEqual(rep.returncode, 0, rep.stderr)
+            payload = json.loads(rep.stdout)
+            self.assertEqual(payload["summary"]["compared"], 1)
+            self.assertEqual(payload["summary"]["matched"], 1)
+            self.assertEqual(payload["comparisons"][0]["kind"], "spread")
+            self.assertIs(payload["summary"]["accuracy_claim"], False)
 
     def test_cli_errors_are_clean_without_tracebacks(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -85,6 +85,62 @@ def add_incident_prediction(root, subject_id, affected, recorded_at):
     return records[0]["id"]
 
 
+def add_spread_prediction(root, subject_id, affected, recorded_at,
+                          hours=24):
+    board = {
+        "generated_at": recorded_at,
+        "scenarios": [
+            {
+                "id": subject_id,
+                "failures": ["s"],
+                "spread": {
+                    "classification": "SIMULATED",
+                    "hours": hours,
+                    "entries": ["s"],
+                    "apply_hour": 0,
+                    "interventions": [],
+                    "weights": {
+                        "unit": "hours",
+                        "note": (
+                            "Modeled traversal hours, not probabilities; "
+                            "calibrate against recorded outcomes."
+                        ),
+                    },
+                    "snapshots": [
+                        {
+                            "hour": 0,
+                            "affected": ["s"],
+                            "affected_count": 1,
+                            "critical_affected": 1,
+                            "new_affected": ["s"],
+                        },
+                        {
+                            "hour": hours,
+                            "affected": list(affected),
+                            "affected_count": len(affected),
+                            "critical_affected": len(affected),
+                            "new_affected": list(affected),
+                        },
+                    ],
+                    "summary": {
+                        "entry_count": 1,
+                        "affected_count": len(affected),
+                        "critical_affected": len(affected),
+                        "new_after_hour_zero": max(0, len(affected) - 1),
+                        "first_spread_hour": 0 if len(affected) > 1 else None,
+                    },
+                    "assumptions": [
+                        "Weights are modeled traversal hours, not probabilities."
+                    ],
+                },
+            }
+        ],
+    }
+    records = snapshot_board(root, board, recorded_at=recorded_at)
+    spread = next(row for row in records if row["kind"] == "spread")
+    return spread["id"]
+
+
 def add_outcome(root, outcome_id, kind, subject_id, observed_at, actual,
                 notes="", prediction_id=None):
     record = {
@@ -672,6 +728,90 @@ class TestBacktest(unittest.TestCase):
             self.assertIsNone(other_bin3["observed_match_fraction"])
             self.assertEqual(other["calibration"]["confidence_missing"], 1)
 
+    def test_spread_prediction_no_lookahead_comparison_and_corrections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            early = add_spread_prediction(
+                root, "fiber-spread", ["a", "b"],
+                "2026-12-23T12:00:00Z",
+            )
+            add_outcome(
+                root, "o-before", "spread", "fiber-spread",
+                "2026-12-23T11:59:00Z", ["a", "b"],
+            )
+            add_outcome(
+                root, "o-match", "spread", "fiber-spread",
+                "2026-12-23T12:30:00Z", ["b", "a"], notes="seen",
+            )
+            add_outcome(
+                root, "o-miss", "spread", "fiber-spread",
+                "2026-12-23T13:00:00Z", ["a", "c"], notes="partial",
+            )
+            result = run_backtest(root, min_sample=1, min_bin_sample=1)
+            summary = result["summary"]
+            self.assertEqual(summary["predictions"], 2)
+            self.assertEqual(summary["outcomes"], 3)
+            self.assertEqual(summary["skipped_lookahead"], 1)
+            self.assertEqual(summary["unmatched_outcomes"], 0)
+            self.assertEqual(summary["compared"], 2)
+            self.assertEqual(summary["matched"], 1)
+            self.assertEqual(summary["mismatched"], 1)
+            self.assertEqual(summary["corrections"], 2)
+            comparisons = {row["outcome_id"]: row for row in result["comparisons"]}
+            self.assertEqual(set(comparisons), {"o-match", "o-miss"})
+            match = comparisons["o-match"]
+            self.assertEqual(match["kind"], "spread")
+            self.assertEqual(match["prediction_id"], early)
+            self.assertEqual(match["status"], "match")
+            self.assertIsNone(match["confidence"])
+            self.assertEqual(match["lead_minutes"], 30)
+            miss = comparisons["o-miss"]
+            self.assertEqual(miss["status"], "mismatch")
+            self.assertEqual(miss["predicted_affected"], ["a", "b"])
+            self.assertEqual(miss["actual_affected"], ["a", "c"])
+            self.assertEqual(miss["missed_affected"], ["c"])
+            self.assertEqual(miss["false_affected"], ["b"])
+            self.assertEqual(miss["lead_minutes"], 60)
+            for row in result["corrections"]:
+                self.assertIs(row["review_only"], True)
+                self.assertEqual(row["kind"], "spread")
+            self.assertEqual(
+                [(row["outcome_id"], row["type"], row["asset_id"])
+                 for row in result["corrections"]],
+                [
+                    ("o-miss", "false_impact", "b"),
+                    ("o-miss", "missed_impact", "c"),
+                ],
+            )
+            calibration = result["calibration"]
+            self.assertEqual(calibration["confidence_missing"], 2)
+            self.assertEqual(calibration["status"], "insufficient_data")
+            self.assertEqual(
+                sum(bin_row["compared"] for bin_row in calibration["bins"]), 0
+            )
+            for bin_row in calibration["bins"]:
+                self.assertEqual(bin_row["status"], "insufficient_data")
+                self.assertIsNone(bin_row["observed_match_fraction"])
+            path = save_backtest(root, result)
+            self.assertTrue(path.is_file())
+
+    def test_spread_pinned_future_prediction_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prediction_id = add_spread_prediction(
+                root, "fiber-spread", ["a"], "2026-12-23T12:00:00Z"
+            )
+            add_outcome(
+                root, "o-pinned", "spread", "fiber-spread",
+                "2026-12-23T11:00:00Z", ["a"],
+                prediction_id=prediction_id,
+            )
+            result = run_backtest(root)
+            self.assertEqual(result["summary"]["skipped_lookahead"], 1)
+            self.assertEqual(result["summary"]["compared"], 0)
+            self.assertEqual(result["comparisons"], [])
+            self.assertEqual(result["corrections"], [])
+
     def test_result_is_deterministic_and_id_hashes_content(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -849,6 +989,34 @@ class TestBacktest(unittest.TestCase):
             self.assertEqual(text.stderr, "")
             self.assertIn("backtest: saved ", text.stdout)
             self.assertIn(str(saved), text.stdout)
+
+    def test_cli_runs_spread_backtest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            add_spread_prediction(
+                root, "fiber-spread", ["a", "b"], "2026-12-23T12:00:00Z"
+            )
+            add_outcome(
+                root, "o-1", "spread", "fiber-spread",
+                "2026-12-23T12:30:00Z", ["a", "b"],
+            )
+            proc = self._run_cli(
+                "run", "--root", str(root), "--json",
+                "--min-sample", "1", "--min-bin-sample", "1",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stderr, "")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["summary"]["compared"], 1)
+            self.assertEqual(payload["summary"]["matched"], 1)
+            self.assertEqual(payload["comparisons"][0]["kind"], "spread")
+            self.assertIsNone(payload["comparisons"][0]["confidence"])
+            self.assertEqual(payload["calibration"]["confidence_missing"], 1)
+            self.assertEqual(
+                sum(row["compared"] for row in payload["calibration"]["bins"]),
+                0,
+            )
+            self.assertIs(payload["summary"]["accuracy_claim"], False)
 
     def test_cli_error_paths_are_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
