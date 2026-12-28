@@ -107,6 +107,8 @@ Scenarios live in `feeds/scenarios/*.json`:
 - `id` values use lowercase slugs (`a-z`, `0-9`, `_`, `-`).
 - `duration_min` is optional (integer 15..43200, default 720) and sets the
   recovery planning horizon; see `docs/RECOVERY.md`.
+- `crews` is optional (integer 1..16, default 1 when recovery runs) and sets
+  the deterministic repair-crew count; see `docs/RECOVERY.md`.
 
 `watchpost/whatif.py` simulates dependency failure propagation along the
 reverse dependency graph. Multi-source failures merge paths; protected assets
@@ -126,8 +128,13 @@ block propagation; cycles are safe. Each scenario returns:
 
 `watchpost/recovery.py` adds a deterministic minute timeline from
 `feeds/recovery.csv` to each scenario as `recovery` (see `docs/RECOVERY.md`).
-The board adds `scenarios` and `scenario_summary` (`count`,
-`with_improvement`, `with_downtime_improvement`, `best`).
+When recovery runs with a crew count (board default 1, scenario `crews`, or
+`--crews`), the plan also carries `crew_schedule`: a deterministic list
+schedule with per-asset crew id, start and end minutes, makespan, scheduled
+downtime and the delta against the unlimited-crew result. The plain baseline
+and intervention results stay unchanged. The board adds `scenarios` and
+`scenario_summary` (`count`, `with_improvement`,
+`with_downtime_improvement`, `best`).
 
 ### CLI
 
@@ -175,12 +182,12 @@ probabilities. See `docs/SPREAD.md`.
 
 `data/board.json` gains `attack_paths`, `attack_summary`, `spread`,
 `spread_summary`, `incidents`, `incident_summary`, `scenarios`,
-`scenario_summary`, the per-scenario `recovery` plan and `ranked`
-intervention search, and the `memory` and `federation` sections on top of the
-asset and correlation fields in `docs/INVENTORY.md`. `data/wall.json` and the
-wall page do not gain any of them: asset internals, attack paths, spread
-timelines, ranked interventions, incidents, scenarios, recovery, memory and
-federation stay behind the authenticated operator page.
+`scenario_summary`, the per-scenario `recovery` plan with `crew_schedule` and
+`ranked` intervention search, and the `memory` and `federation` sections on top
+of the asset and correlation fields in `docs/INVENTORY.md`. `data/wall.json`
+and the wall page do not gain any of them: asset internals, attack paths,
+spread timelines, ranked interventions, incidents, scenarios, recovery, crew
+schedules, memory and federation stay behind the authenticated operator page.
 
 ## Confidence labels
 

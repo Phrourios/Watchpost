@@ -28,7 +28,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .whatif import DEFAULT_DURATION_MIN, simulate
+from .whatif import (
+    DEFAULT_CREWS,
+    DEFAULT_DURATION_MIN,
+    MAX_CREWS,
+    MIN_CREWS,
+    simulate,
+)
 
 RECOVERY_HEADER = ("asset_id", "restore_min", "reason", "source")
 
@@ -54,6 +60,24 @@ ASSUMPTIONS = (
     "Unknown restore times stay down for the whole horizon.",
     "No repair sequencing or probability is modeled.",
 )
+
+CREW_PRIORITY_RULE = (
+    "Direct-failed assets are scheduled by criticality high to low, then asset id A to Z. "
+    "Direct-failed assets without a restore time stay unknown and are not scheduled."
+)
+CREW_ASSUMPTIONS = (
+    "Crew scheduling is SIMULATED, not a prediction.",
+    "Crews do not travel; travel time is zero.",
+    "Crews have no skills, tools or probability model; any crew can restore any direct-failed asset.",
+    "One direct-failed asset needs one crew for its restore_min; one crew restores one asset at a time.",
+    "Direct-failed assets are scheduled criticality high first, then asset id; unknown restore times stay unknown and down.",
+    "Impacted assets recover when all failed upstream dependencies recover, using crew-scheduled direct restore times.",
+)
+CREW_PLAN_ASSUMPTIONS = tuple(
+    item
+    for item in ASSUMPTIONS
+    if item != "No repair sequencing or probability is modeled."
+) + CREW_ASSUMPTIONS
 
 
 class RecoveryError(ValueError):
@@ -193,6 +217,15 @@ def _validate_horizon(value, label: str) -> int:
     return value
 
 
+def validate_crews(value, label: str = "crews") -> int:
+    """Validate a crew count: an integer from 1 to 16."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RecoveryError(f"{label}: must be an integer 1..16")
+    if not MIN_CREWS <= value <= MAX_CREWS:
+        raise RecoveryError(f"{label}: must be an integer 1..16")
+    return value
+
+
 def _restore_min_for(recovery_times, asset_id: str):
     if asset_id not in recovery_times:
         return None
@@ -211,7 +244,9 @@ def _restore_min_for(recovery_times, asset_id: str):
     return restore_min
 
 
-def _variant(inventory, sim: dict, recovery_times, horizon: int) -> dict:
+def _build_variant(
+    inventory, sim: dict, horizon: int, direct_values: dict[str, int | None]
+) -> dict:
     affected = sorted(sim["affected"])
     failed = sorted(sim["failed"])
     affected_set = set(affected)
@@ -221,10 +256,6 @@ def _variant(inventory, sim: dict, recovery_times, horizon: int) -> dict:
     for edge in inventory.edges:
         if edge.from_id in affected_set and edge.to_id in affected_set:
             down_edges.setdefault(edge.from_id, set()).add(edge.to_id)
-
-    direct_values: dict[str, int | None] = {}
-    for asset_id in failed:
-        direct_values[asset_id] = _restore_min_for(recovery_times, asset_id)
 
     def resolve_impacted(asset_id: str) -> int | None:
         visited: set[str] = set()
@@ -355,10 +386,104 @@ def _variant(inventory, sim: dict, recovery_times, horizon: int) -> dict:
     }
 
 
-def recovery_plan(
-    inventory, scenario: dict, recovery_times, horizon_min=None
+def _variant(inventory, sim: dict, recovery_times, horizon: int) -> dict:
+    failed = sorted(sim["failed"])
+    direct_values = {
+        asset_id: _restore_min_for(recovery_times, asset_id)
+        for asset_id in failed
+    }
+    return _build_variant(inventory, sim, horizon, direct_values)
+
+
+def _scheduled_variant(
+    inventory,
+    sim: dict,
+    recovery_times,
+    horizon: int,
+    crews: int,
+    plain: dict,
 ) -> dict:
-    """Build a time-dependent recovery plan for a scenario."""
+    failed = sorted(sim["failed"])
+    priority = sorted(
+        failed,
+        key=lambda asset_id: (-inventory.assets[asset_id].criticality, asset_id),
+    )
+    restore_values = {
+        asset_id: _restore_min_for(recovery_times, asset_id)
+        for asset_id in failed
+    }
+    available = [0] * crews
+    assignments: dict[str, tuple[int, int, int] | None] = {}
+    for asset_id in priority:
+        restore_min = restore_values[asset_id]
+        if restore_min is None:
+            assignments[asset_id] = None
+            continue
+        crew_index = min(range(crews), key=lambda index: (available[index], index))
+        start_min = available[crew_index]
+        end_min = start_min + restore_min
+        available[crew_index] = end_min
+        assignments[asset_id] = (crew_index + 1, start_min, end_min)
+    direct_values = {
+        asset_id: (
+            assignments[asset_id][2] if assignments[asset_id] is not None else None
+        )
+        for asset_id in failed
+    }
+    variant = _build_variant(inventory, sim, horizon, direct_values)
+    for row in variant["assets"]:
+        asset_id = row["asset_id"]
+        assignment = assignments.get(asset_id)
+        if assignment is None:
+            row["crew"] = None
+            row["start_min"] = None
+            row["end_min"] = None
+            row["restore_min"] = restore_values.get(asset_id)
+        else:
+            crew_id, start_min, end_min = assignment
+            row["crew"] = crew_id
+            row["start_min"] = start_min
+            row["end_min"] = end_min
+            row["restore_min"] = restore_values[asset_id]
+    if any(restore_values[asset_id] is None for asset_id in failed):
+        makespan_min = None
+    elif failed:
+        makespan_min = max(assignments[asset_id][2] for asset_id in failed)
+    else:
+        makespan_min = 0
+    variant.update(
+        {
+            "crews": crews,
+            "priority": priority,
+            "priority_rule": CREW_PRIORITY_RULE,
+            "makespan_min": makespan_min,
+            "downtime_delta_minutes": (
+                variant["downtime_minutes"] - plain["downtime_minutes"]
+            ),
+            "critical_downtime_delta_minutes": (
+                variant["critical_downtime_minutes"]
+                - plain["critical_downtime_minutes"]
+            ),
+            "asset_hours_delta": round(
+                variant["asset_hours"] - plain["asset_hours"], 2
+            ),
+            "critical_asset_hours_delta": round(
+                variant["critical_asset_hours"] - plain["critical_asset_hours"], 2
+            ),
+        }
+    )
+    return variant
+
+def recovery_plan(
+    inventory, scenario: dict, recovery_times, horizon_min=None, crews=None
+) -> dict:
+    """Build a time-dependent recovery plan for a scenario.
+
+    Without a crew setting (no ``crews`` argument and no scenario ``crews``
+    field) the plan keeps the plain unlimited-crew recovery shape. With a crew
+    count, the plan adds a deterministic ``crew_schedule`` block and leaves the
+    plain baseline and intervention results unchanged.
+    """
     if not isinstance(scenario, dict):
         raise RecoveryError("scenario: must be an object")
     scenario_id = scenario.get("id")
@@ -383,8 +508,25 @@ def recovery_plan(
     else:
         raise RecoveryError("recovery_times: must be a mapping")
 
-    baseline = _variant(inventory, simulate(inventory, failures), times, horizon)
+    scenario_crews = None
+    if "crews" in scenario:
+        scenario_crews = validate_crews(scenario["crews"], "crews")
+    if crews is not None:
+        crew_count = validate_crews(crews, "crews")
+    elif scenario_crews is not None:
+        crew_count = scenario_crews
+    else:
+        crew_count = None
+
+    baseline_sim = simulate(inventory, failures)
+    baseline = _variant(inventory, baseline_sim, times, horizon)
+    crew_baseline = None
+    if crew_count is not None:
+        crew_baseline = _scheduled_variant(
+            inventory, baseline_sim, times, horizon, crew_count, baseline
+        )
     rows: list[dict] = []
+    crew_interventions: list[dict] = []
     for intervention in interventions:
         if not isinstance(intervention, dict):
             raise RecoveryError("scenario: intervention must be an object")
@@ -418,6 +560,22 @@ def recovery_plan(
                 ),
             }
         )
+        if crew_count is not None:
+            crew_interventions.append(
+                {
+                    "id": item_id,
+                    "name": item_name,
+                    "type": item_type,
+                    "result": _scheduled_variant(
+                        inventory,
+                        simulated,
+                        times,
+                        horizon,
+                        crew_count,
+                        result,
+                    ),
+                }
+            )
 
     best_id = None
     best_key = (0, 0)
@@ -430,7 +588,7 @@ def recovery_plan(
             best_key = key
             best_id = row["id"]
 
-    return {
+    plan = {
         "scenario_id": scenario_id,
         "horizon_min": horizon,
         "baseline": baseline,
@@ -439,14 +597,32 @@ def recovery_plan(
         "classification": "SIMULATED",
         "assumptions": list(ASSUMPTIONS),
     }
+    if crew_count is not None:
+        plan["crew_schedule"] = {
+            "crews": crew_count,
+            "priority_rule": CREW_PRIORITY_RULE,
+            "baseline": crew_baseline,
+            "interventions": crew_interventions,
+            "classification": "SIMULATED",
+            "assumptions": list(CREW_ASSUMPTIONS),
+        }
+        plan["assumptions"] = list(CREW_PLAN_ASSUMPTIONS)
+    return plan
 
 
 __all__ = [
     "ASSUMPTIONS",
+    "CREW_ASSUMPTIONS",
+    "CREW_PLAN_ASSUMPTIONS",
+    "CREW_PRIORITY_RULE",
+    "DEFAULT_CREWS",
     "DEFAULT_HORIZON_MIN",
+    "MAX_CREWS",
+    "MIN_CREWS",
     "RecoveryError",
     "RestoreTime",
-    "parse_recovery_csv",
     "load_recovery",
+    "parse_recovery_csv",
     "recovery_plan",
+    "validate_crews",
 ]
