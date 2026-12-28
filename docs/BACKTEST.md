@@ -69,6 +69,10 @@ For each outcome:
 An outcome that is skipped or unmatched produces no comparison and no
 correction. `lead_minutes` is the floor of the elapsed seconds between
 `prediction_recorded_at` and `observed_at`, divided by 60, and is never negative.
+These rules apply to every prediction kind, including `spread`. A spread outcome
+compares its `actual_affected` list against the prediction's final modeled
+affected set (`predicted_affected`), and a spread mismatch produces the same
+review-only correction proposals as any other kind.
 
 ## Result schema
 
@@ -115,7 +119,8 @@ Each comparison has exact keys:
 - `missed_affected` (actual minus predicted, sorted)
 - `false_affected` (predicted minus actual, sorted)
 - `status`: `match` when both differences are empty, else `mismatch`
-- `confidence`: prediction confidence float in 0 to 1, or `null`
+- `confidence`: prediction confidence float in 0 to 1, or `null` (what-if,
+  incident and spread predictions have `null`)
 - `notes`: outcome notes
 - `asset_counts`: `true_positive`, `false_positive`, `false_negative`
 
@@ -144,7 +149,10 @@ predictions, outcomes or model data.
 `confidence_missing`, `accuracy_claim` and `caveat`.
 
 Fixed confidence bins cover compared rows with a numeric non-boolean
-confidence in 0 to 1:
+confidence in 0 to 1. Spread predictions carry `confidence: null`, so they do
+not enter any confidence bin; each compared spread row increments
+`confidence_missing` instead. This counts them for study without treating them
+as calibrated probabilities.
 
 | Label | Lower | Upper | Upper inclusive |
 | --- | --- | --- | --- |
@@ -226,8 +234,10 @@ traceback.
   observations, not causation.
 - Outcomes are supplied manually or by a later collector. Missing outcomes do
   not prove a prediction was right.
-- Calibration bins report observed match fractions for later study. There is no
-  probability calibration, time-to-impact model or duration model yet.
+- Calibration bins report observed match fractions for later study. Spread
+  predictions carry null confidence and stay in `confidence_missing`, outside the
+  bins. There is no probability calibration, time-to-impact model or duration
+  model yet.
 - Stored predictions already restrict confidence to 0 to 1 or null, so
   out-of-range confidence normally appears only as skipped invalid storage.
 - Correction proposals are short review prompts, not automatic model fixes.

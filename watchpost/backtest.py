@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .memory import CAVEAT, load_outcomes, load_predictions
+from .memory import CAVEAT, KINDS, load_outcomes, load_predictions
 from .store import write_text_atomic
 
 
@@ -561,6 +561,8 @@ def _check_comparisons(comparisons) -> None:
                     "prediction_recorded_at", "observed_at", "status", "notes"):
             if not isinstance(row[key], str):
                 raise BacktestError(f"{field}.{key}: must be a string")
+        if row["kind"] not in KINDS:
+            raise BacktestError(f"{field}.kind: invalid prediction kind")
         if row["status"] not in ("match", "mismatch"):
             raise BacktestError(f"{field}.status: must be match or mismatch")
         _parse_iso(row["prediction_recorded_at"], f"{field}.prediction_recorded_at")
@@ -591,6 +593,8 @@ def _check_corrections(corrections) -> None:
                     "subject_id", "type", "asset_id", "suggestion"):
             if not isinstance(row[key], str):
                 raise BacktestError(f"{field}.{key}: must be a string")
+        if row["kind"] not in KINDS:
+            raise BacktestError(f"{field}.kind: invalid prediction kind")
         if row["type"] not in ("missed_impact", "false_impact"):
             raise BacktestError(f"{field}.type: invalid correction type")
         if row["review_only"] is not True:
