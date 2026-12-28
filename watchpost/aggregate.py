@@ -28,7 +28,7 @@ from .memory import report as memory_report
 from .memory import snapshot_board as snapshot_memory
 from .normalize import normalize_record
 from .providers import providers_report
-from .recovery import load_recovery, recovery_plan
+from .recovery import DEFAULT_CREWS, load_recovery, recovery_plan, validate_crews
 from .schema import SchemaError, validate_event
 from .spread import DEFAULT_BUDGET as SPREAD_BUDGET
 from .spread import DEFAULT_HOURS as SPREAD_HOURS
@@ -500,10 +500,14 @@ def _preserve_prediction_recorded_at(root: Path, prior: dict[str, dict]) -> None
     write_text_atomic(root / "data" / "memory" / "predictions.jsonl", text)
 
 
-def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
+def build(
+    root: str | os.PathLike = ".", now: str | None = None, crews: int | None = None
+) -> dict:
     from .render import write_pages
 
     root = Path(root)
+    if crews is not None:
+        crews = validate_crews(crews, "crews")
     now_dt = parse_now(now)
     generated = iso(now_dt)
     config = load_config(root)
@@ -586,7 +590,12 @@ def build(root: str | os.PathLike = ".", now: str | None = None) -> dict:
     scenarios_payload = []
     for row in load_scenarios(root, inventory):
         evaluated = evaluate_scenario(inventory, row)
-        evaluated["recovery"] = recovery_plan(inventory, row, recovery_times)
+        scenario_crews = crews
+        if scenario_crews is None:
+            scenario_crews = row.get("crews", DEFAULT_CREWS)
+        evaluated["recovery"] = recovery_plan(
+            inventory, row, recovery_times, crews=scenario_crews
+        )
         evaluated["ranked"] = rank_interventions(
             inventory,
             access_edges,

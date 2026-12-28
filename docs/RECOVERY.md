@@ -6,8 +6,9 @@ intervention rules as the What-If Laboratory, then estimates a deterministic
 recovery timeline from operator-supplied restore times. Every output is
 labelled `SIMULATED` and lists its assumptions.
 
-The model does not predict probability or model repair crews. It answers when
-the modeled assets come back under the stated assumptions.
+The model does not predict probability. It answers when the modeled assets
+come back under the stated assumptions. An optional deterministic crew
+schedule adds repair-crew sequencing with a crew count setting.
 
 ## Scenario horizon
 
@@ -51,7 +52,7 @@ The seed file estimates all 12 assets in `feeds/assets.csv` with source
 ## Model rules
 
 `watchpost/recovery.py` exposes `recovery_plan(inventory, scenario,
-recovery_times, horizon_min=None)`.
+recovery_times, horizon_min=None, crews=None)`.
 
 1. The horizon is `horizon_min` when given, otherwise the scenario
    `duration_min`, otherwise 720. It must be an integer from 15 to 43200.
@@ -108,6 +109,73 @@ critical downtime reduction, then the largest downtime reduction; ties keep
 input order. It is null when no intervention has a positive reduction on
 either measure.
 
+## Crew scheduling
+
+A deterministic crew schedule is added when recovery runs with a crew count.
+The crew count is a setting: an integer `1..16`, default `1`.
+
+- Scenario input: `feeds/scenarios/*.json` accepts an optional integer `crews`.
+  `parse_scenario` includes a canonical `crews` field only when the input sets
+  it; when absent the board and the recovery CLI use default `1`. Unknown
+  scenario keys are still rejected.
+- `recovery_plan(..., crews=N)` overrides the scenario value. A scenario
+  `crews` field is used when the argument is absent.
+- `tools/recovery.py --crews N` and `board.py --crews N` set the crew count.
+  `board.py` uses the scenario `crews` field when present, else `1`, unless
+  `--crews` overrides it.
+- Without a crew setting (no `crews` argument and no scenario `crews` field),
+  `recovery_plan` returns the plain result with exactly the keys listed above.
+  With a crew setting, the plain `baseline` and `interventions` results stay
+  unchanged and the plan adds `crew_schedule`.
+
+Rules:
+
+1. Each direct-failed asset with a known restore time is one task: one crew
+   restores that asset for its `restore_min` minutes. One crew restores one
+   asset at a time. Crews do not travel. Crews have no skills and no
+   probability model.
+2. Task priority is deterministic and stable: criticality from high to low,
+   then `asset_id` A to Z. Direct-failed assets with unknown restore times are
+   listed in `priority` in the same order but are not scheduled: they spend no
+   crew time, stay `unknown` and stay down for the whole horizon.
+3. Tasks run in priority order. Each task goes to the crew with the earliest
+   available minute, with ties to the lowest crew number (`1..N`). The task
+   `start_min` is that available minute and `end_min` is
+   `start_min + restore_min`.
+4. A crew-scheduled direct failure recovers at its scheduled `end_min` and
+   uses the same status rules as the plain model (`recovered`,
+   `after_horizon` or `unknown`). Impacted assets recover with the existing
+   fixed-point rule using the scheduled direct recovery times. If any down
+   dependency is unknown, the impacted asset stays unknown.
+5. `makespan_min` is the largest scheduled `end_min` when every active direct
+   failure has a restore time. It is `0` when no direct failure is active and
+   null when any active direct failure has an unknown restore time.
+6. Downtime is integrated with the same timeline snapshot rule as the plain
+   variant, using the scheduled recovery times.
+7. The deltas compare the crew-scheduled variant to the plain unlimited-crew
+   variant for the same baseline or intervention: scheduled minus unlimited.
+
+A crew-scheduled variant has every plain variant key plus:
+
+- `crews`: crew count
+- `priority`: direct-failed asset ids in scheduling priority order
+- `priority_rule`: the documented priority rule text
+- `makespan_min`: minutes or null
+- `downtime_delta_minutes`, `critical_downtime_delta_minutes`
+- `asset_hours_delta`, `critical_asset_hours_delta`
+
+Its `assets` rows have the plain row keys plus `crew` (crew number or null),
+`start_min` (minute or null), `end_min` (minute or null) and `restore_min`
+(operator restore time or null for impacted or unknown assets).
+
+When a crew setting is active, `recovery_plan` adds:
+
+- `crew_schedule`: `crews`, `priority_rule`, `baseline` (a crew-scheduled
+  variant), `interventions` (rows with `id`, `name`, `type` and `result`, a
+  crew-scheduled variant), `classification: "SIMULATED"` and `assumptions`
+- top-level `assumptions`: the plain assumptions without "No repair sequencing
+  or probability is modeled.", plus the crew assumptions below.
+
 ## Assumptions
 
 - Failures start at minute 0.
@@ -115,17 +183,30 @@ either measure.
 - Impacted assets recover when all failed upstream dependencies recover.
 - Protect interventions hold for the whole horizon.
 - Unknown restore times stay down for the whole horizon.
-- No repair sequencing or probability is modeled.
+- Plain recovery has no repair sequencing or probability.
+- Crew scheduling is `SIMULATED`, not a prediction.
+- Crews do not travel; travel time is zero.
+- Crews have no skills, tools or probability model; any crew can restore any
+  direct-failed asset.
+- One direct-failed asset needs one crew for its `restore_min`; one crew
+  restores one asset at a time.
+- Direct-failed assets are scheduled criticality high first, then asset id;
+  unknown restore times stay unknown and down.
+- Impacted assets recover when all failed upstream dependencies recover, using
+  crew-scheduled direct restore times.
 
 ## Limits
 
 - The model has no probability, confidence interval or Monte Carlo range.
-- It does not model repair crews, restore ordering, partial service, or shared
-  recovery resources.
+- Crew scheduling is a deterministic greedy list schedule, not an optimal
+  scheduler. It does not model travel, crew skills, shifts, preemption,
+  partial service or shared recovery resources.
 - Restore times are operator estimates, not measured incident history.
 - Impacted recovery is a dependency rule, not a measurement of real service
   restoration.
 - Protected assets stay up for the whole horizon by assumption.
+- Crew scheduling assumes one asset needs one crew for its whole `restore_min`
+  and a crew is free as soon as its current task ends.
 
 ## Example
 
@@ -147,13 +228,37 @@ minutes affects 8 assets, all recovered at minute 720. Baseline downtime is
 5760 asset-minutes (96.0 asset-hours), critical downtime is 4320 minutes
 (72.0 critical asset-hours), and the best intervention is `priority-path`.
 
+## CLI
+
+```bash
+python3 tools/recovery.py --root . --json
+python3 tools/recovery.py --root . --scenario feeds/scenarios/vpn-exploit.json --crews 2 --json
+python3 tools/recovery.py --root . --scenario feeds/scenarios/fiber-cut.json --horizon 480
+python3 board.py --root . --crews 2
+```
+
+`tools/recovery.py` reads `feeds/assets.csv`, `feeds/dependencies.csv`,
+`feeds/recovery.csv` and scenario files. With `--scenario` it plans one
+scenario; otherwise it plans every scenario in `feeds/scenarios`. `--crews`
+sets the crew count (1..16); when absent it uses the scenario `crews` field or
+default `1`. `--horizon` overrides the scenario horizon. `--json` prints the
+plan object, or `{"scenarios": [...]}` for all. Invalid input exits 1 with a
+clean `recovery: error:` line. `board.py --crews N` overrides the crew count
+for every board scenario; without it each scenario uses its `crews` field or
+default `1`.
+
 ## Board and UI use
 
 The recovery engine returns plain JSON with stable keys and deterministic
 ordering. `board.py` attaches the plan to each board scenario as `recovery`,
-and the authenticated CONSEQUENCE view shows the horizon, baseline timeline,
-intervention downtime reductions and the best intervention by downtime. Use
-the `SIMULATED` label and the assumptions list next to every view. The wall
-payload and wall page do not expose recovery plans or asset recovery rows,
-because they contain inventory asset ids and criticality. No new data file is
-written by the engine; it reads `feeds/recovery.csv` and the parsed scenario.
+including `crew_schedule` with the default crew count `1` or the scenario
+`crews` value. The authenticated CONSEQUENCE view shows the horizon, baseline
+timeline, intervention downtime reductions and the best intervention by
+downtime, plus a crew schedule block with the `SIMULATED` label, crew count,
+makespan, scheduled critical downtime and asset-hours, the delay against the
+unlimited-crew result, per-asset crew/start/end rows and the crew assumptions.
+Use the `SIMULATED` label and the assumptions list next to every view. The wall
+payload and wall page do not expose recovery plans, crew schedules or asset
+recovery rows, because they contain inventory asset ids and criticality. No
+new data file is written by the engine; it reads `feeds/recovery.csv` and the
+parsed scenario.

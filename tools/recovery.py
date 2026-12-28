@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Run Watchpost recovery planning and deterministic crew scheduling.
+
+Reads ``root/feeds/assets.csv``, ``root/feeds/dependencies.csv`` and
+``root/feeds/recovery.csv``. With ``--scenario`` it plans one scenario file;
+otherwise it plans every JSON scenario in ``root/feeds/scenarios``. ``--crews``
+sets the crew count (1..16; default 1, or the scenario's ``crews`` field when
+the option is absent). ``--json`` prints machine-readable output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from watchpost.inventory import InventoryError, load_inventory  # noqa: E402
+from watchpost.recovery import (  # noqa: E402
+    DEFAULT_CREWS,
+    RecoveryError,
+    load_recovery,
+    recovery_plan,
+)
+from watchpost.whatif import (  # noqa: E402
+    ScenarioError,
+    load_scenario_file,
+    load_scenarios,
+)
+
+
+def _makespan_text(value) -> str:
+    return "unknown" if value is None else f"{value}m"
+
+
+def _format_text(plan: dict) -> str:
+    cs = plan.get("crew_schedule")
+    if cs is None:
+        baseline = plan["baseline"]
+        lines = [
+            f"{plan['scenario_id']}: horizon={plan['horizon_min']}m "
+            f"baseline downtime={baseline['downtime_minutes']}m "
+            f"critical={baseline['critical_downtime_minutes']}m"
+        ]
+    else:
+        baseline = cs["baseline"]
+        lines = [
+            f"{plan['scenario_id']}: horizon={plan['horizon_min']}m "
+            f"crews={cs['crews']} "
+            f"baseline downtime={baseline['downtime_minutes']}m "
+            f"critical={baseline['critical_downtime_minutes']}m "
+            f"makespan={_makespan_text(baseline['makespan_min'])} "
+            f"delta_critical={baseline['critical_downtime_delta_minutes']}m"
+        ]
+        for row in baseline["assets"]:
+            if not row["direct_failed"]:
+                continue
+            if row["crew"] is None:
+                lines.append(
+                    f"  [crew -] {row['asset_id']} status={row['status']}"
+                )
+            else:
+                lines.append(
+                    f"  [crew {row['crew']}] {row['asset_id']} "
+                    f"start={row['start_min']}m end={row['end_min']}m "
+                    f"status={row['status']}"
+                )
+        for row in cs["interventions"]:
+            result = row["result"]
+            lines.append(
+                f"  {row['id']} ({row['type']}): "
+                f"makespan={_makespan_text(result['makespan_min'])} "
+                f"critical={result['critical_downtime_minutes']}m "
+                f"delta_critical={result['critical_downtime_delta_minutes']}m"
+            )
+    best = plan["best_downtime_intervention"]
+    lines.append(f"  best: {best if best is not None else 'none'}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Run Watchpost recovery planning and crew scheduling."
+    )
+    parser.add_argument("--root", default=str(ROOT), help="Watchpost root directory")
+    parser.add_argument(
+        "--scenario",
+        default=None,
+        help="Path to one scenario JSON file (default: all in feeds/scenarios)",
+    )
+    parser.add_argument(
+        "--horizon",
+        type=int,
+        default=None,
+        help="Override recovery horizon in minutes (15..43200)",
+    )
+    parser.add_argument(
+        "--crews",
+        type=int,
+        default=None,
+        help="Crew count 1..16 (default: scenario crews or 1)",
+    )
+    parser.add_argument(
+        "--json", action="store_true", help="Print JSON instead of text"
+    )
+    args = parser.parse_args(argv)
+    root = Path(args.root)
+
+    try:
+        inventory = load_inventory(root)
+        recovery_times = load_recovery(root, inventory)
+        if args.scenario is not None:
+            path = Path(args.scenario)
+            if not path.is_absolute() and not path.exists():
+                candidate = root / path
+                if candidate.exists():
+                    path = candidate
+            scenarios = [load_scenario_file(path, inventory)]
+            single = True
+        else:
+            scenarios = load_scenarios(root, inventory)
+            single = False
+        plans = []
+        for scenario in scenarios:
+            crew_count = (
+                args.crews
+                if args.crews is not None
+                else scenario.get("crews", DEFAULT_CREWS)
+            )
+            plans.append(
+                recovery_plan(
+                    inventory,
+                    scenario,
+                    recovery_times,
+                    horizon_min=args.horizon,
+                    crews=crew_count,
+                )
+            )
+    except (ScenarioError, InventoryError, RecoveryError, OSError) as exc:
+        print(f"recovery: error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        payload = plans[0] if single else {"scenarios": plans}
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        if not plans:
+            print("recovery: no scenarios")
+        else:
+            for plan in plans:
+                print(_format_text(plan))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

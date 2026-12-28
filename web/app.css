@@ -563,6 +563,20 @@ details.assumptions summary{cursor:pointer;color:var(--dimmer);font-size:8.5px;l
 .recovery-table td{padding:5px 7px;vertical-align:top}
 .recovery-item-row.best,.recovery-item-row.best td{background:color-mix(in srgb,var(--green) 7%,transparent)}
 .best-badge.best-downtime{border-color:var(--cyan);color:var(--cyan)}
+.crew-block{margin-top:8px;border-top:1px solid var(--line);padding-top:7px}
+.crew-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.crew-head .meta-lbl{color:var(--cyan)}
+.crew-note{font-size:8.5px;letter-spacing:.06em;color:var(--amber);margin-top:4px}
+.crew-rule{font-size:8.5px;color:var(--dimmer);margin-top:3px;line-height:1.35}
+.crew-summary{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.crew-wrap{margin-top:7px;overflow-x:auto}
+.crew-table{min-width:460px;font-size:9.5px;width:100%}
+.crew-table th{font-size:8px;padding:5px 7px;background:var(--panel2)}
+.crew-table td{padding:4px 7px;vertical-align:top;border-top:1px solid var(--line2)}
+.crew-task-row .iv-name{white-space:nowrap}
+.crew-interventions{display:grid;gap:4px;margin-top:7px}
+.crew-iv{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:9px}
+.crew-iv-name{color:var(--text)}
 
 /* ---------- operational memory ---------- */
 .memory-guard{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--amber);

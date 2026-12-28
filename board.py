@@ -18,6 +18,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build Watchpost board.json, wall.json and pages.")
     parser.add_argument("--root", default=str(ROOT), help="repository root")
     parser.add_argument("--now", default=None, help="UTC timestamp for deterministic builds")
+    parser.add_argument(
+        "--crews",
+        type=int,
+        default=None,
+        help="override recovery crew count (1..16) for every scenario",
+    )
     parser.add_argument("--demo", action="store_true",
                         help="build a fresh synthetic demo board and print a guided tour")
     parser.add_argument("--demo-dir", default=None,
@@ -35,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
             from watchpost.demo import run_demo
             return run_demo(args.root, args.demo_dir, now=args.now,
                             serve=not args.no_serve, port=args.port)
-        summary = build(args.root, now=args.now)
+        summary = build(args.root, now=args.now, crews=args.crews)
     except Exception as exc:  # keep error output free of tracebacks and secrets
         print(f"board: error: {exc}", file=sys.stderr)
         return 1

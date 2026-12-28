@@ -496,6 +496,79 @@ function normRecoveryIntervention(iv){
     critical_downtime_reduction_minutes: intOr(iv.critical_downtime_reduction_minutes, 0),
   };
 }
+function normCrewAsset(a){
+  if (!isObj(a)) return null;
+  const assetId = strOr(a.asset_id, "");
+  if (!assetId) return null;
+  const st = strOr(a.status, "").trim();
+  const crewRaw = a.crew;
+  const crew = (typeof crewRaw === "number" && isFinite(crewRaw) && crewRaw >= 1)
+    ? Math.min(16, Math.round(crewRaw)) : null;
+  return {
+    asset_id: assetId,
+    direct_failed: a.direct_failed === true,
+    criticality: clampInt(a.criticality, 0, 5, 0),
+    crew,
+    start_min: nullableInt(a.start_min),
+    end_min: nullableInt(a.end_min),
+    restore_min: nullableInt(a.restore_min),
+    recovered_at_min: nullableInt(a.recovered_at_min),
+    status: (st === "recovered" || st === "after_horizon" || st === "unknown") ? st : "unknown",
+    downtime_min: intOr(a.downtime_min, 0),
+    critical: a.critical === true,
+  };
+}
+function normCrewVariant(v){
+  if (!isObj(v)) return null;
+  const assets = Array.isArray(v.assets) ? v.assets.map(normCrewAsset).filter(Boolean) : [];
+  const timeline = Array.isArray(v.timeline) ? v.timeline.map(normTimelineRow).filter(Boolean) : [];
+  return {
+    affected: strList(v.affected),
+    failed: strList(v.failed),
+    crews: clampInt(v.crews, 1, 16, 1),
+    priority: strList(v.priority),
+    priority_rule: strOr(v.priority_rule, ""),
+    assets,
+    timeline,
+    makespan_min: nullableInt(v.makespan_min),
+    downtime_minutes: intOr(v.downtime_minutes, 0),
+    critical_downtime_minutes: intOr(v.critical_downtime_minutes, 0),
+    asset_hours: Math.max(0, numOr(v.asset_hours, 0)),
+    critical_asset_hours: Math.max(0, numOr(v.critical_asset_hours, 0)),
+    first_recovery_min: nullableInt(v.first_recovery_min),
+    full_recovery_min: nullableInt(v.full_recovery_min),
+    unrecovered: strList(v.unrecovered),
+    unknown_recovery: strList(v.unknown_recovery),
+    downtime_delta_minutes: intOr(v.downtime_delta_minutes, 0),
+    critical_downtime_delta_minutes: intOr(v.critical_downtime_delta_minutes, 0),
+    asset_hours_delta: Math.max(0, numOr(v.asset_hours_delta, 0)),
+    critical_asset_hours_delta: Math.max(0, numOr(v.critical_asset_hours_delta, 0)),
+    classification: strOr(v.classification, "").trim() || "SIMULATED",
+  };
+}
+function normCrewIntervention(iv){
+  if (!isObj(iv)) return null;
+  const id = strOr(iv.id, ""), name = strOr(iv.name, "");
+  if (!id && !name) return null;
+  const result = normCrewVariant(iv.result);
+  if (!result) return null;
+  return { id, name, type: strOr(iv.type, ""), result };
+}
+function normCrewSchedule(raw){
+  if (!isObj(raw)) return null;
+  const baseline = normCrewVariant(raw.baseline);
+  if (!baseline) return null;
+  const interventions = Array.isArray(raw.interventions)
+    ? raw.interventions.map(normCrewIntervention).filter(Boolean) : [];
+  return {
+    crews: clampInt(raw.crews, 1, 16, baseline.crews),
+    priority_rule: strOr(raw.priority_rule, baseline.priority_rule),
+    baseline,
+    interventions,
+    classification: strOr(raw.classification, "").trim() || "SIMULATED",
+    assumptions: strList(raw.assumptions),
+  };
+}
 function normRecovery(r, fallbackHorizon){
   if (!isObj(r)) return null;
   const fallback = intOr(fallbackHorizon, 720);
@@ -508,6 +581,7 @@ function normRecovery(r, fallbackHorizon){
     best_downtime_intervention: (typeof r.best_downtime_intervention === "string" && r.best_downtime_intervention) ? r.best_downtime_intervention : null,
     classification: strOr(r.classification, "").trim() || "SIMULATED",
     assumptions: strList(r.assumptions),
+    crew_schedule: normCrewSchedule(r.crew_schedule),
   };
 }
 function normSpreadSnapshot(s){
@@ -2510,7 +2584,74 @@ function recoveryBlock(sc){
   }
   if (rec.interventions.length) box.append(recoveryTable(rec));
   else box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO RECOVERY INTERVENTIONS DEFINED" }));
+  const crew = crewScheduleBlock(sc.recovery);
+  if (crew) box.append(crew);
   const assump = assumptionBlock(rec.assumptions, true);
+  if (assump) box.append(assump);
+  return box;
+}
+function crewScheduleBlock(rec){
+  const cs = rec && rec.crew_schedule;
+  if (!cs) return null;
+  const box = el("div", { class: "crew-block" },
+    el("div", { class: "crew-head" },
+      el("span", { class: "meta-lbl", text: "CREW SCHEDULE" }),
+      classBadge(cs.classification || "SIMULATED"),
+      el("span", { class: "inc-stat", text: "CREWS " + cs.crews })),
+    el("div", { class: "crew-note",
+      text: "SIMULATED // CREWS DO NOT TRAVEL // NO SKILLS OR PROBABILITY // ONE ASSET = ONE CREW FOR restore_min" }),
+    cs.priority_rule ? el("div", { class: "crew-rule", text: cs.priority_rule }) : null);
+  const b = cs.baseline;
+  if (!b){
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO CREW SCHEDULE" }));
+    return box;
+  }
+  const mk = b.makespan_min === null ? "UNKNOWN" : fmtTimelineMin(b.makespan_min);
+  box.append(el("div", { class: "crew-summary" },
+    el("span", { class: "inc-stat", text: "MAKESPAN " + mk }),
+    el("span", { class: "inc-stat",
+      text: "SCHEDULED CRITICAL DOWNTIME " + fmtDurMin(b.critical_downtime_minutes) }),
+    el("span", { class: "inc-stat", text: "CRITICAL ASSET-HOURS " + fmtHours(b.critical_asset_hours) }),
+    el("span", { class: "inc-stat" + (b.critical_downtime_delta_minutes > 0 ? " crit" : ""),
+      text: "DELAY VS UNLIMITED +" + fmtDurMin(b.critical_downtime_delta_minutes) }),
+    el("span", { class: "inc-stat" + (b.downtime_delta_minutes > 0 ? " crit" : ""),
+      text: "DOWNTIME DELTA +" + fmtDurMin(b.downtime_delta_minutes) })));
+  const tasks = b.assets.filter((row) => row.direct_failed);
+  if (!tasks.length){
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO DIRECT FAILURES TO SCHEDULE" }));
+  } else {
+    const tb = el("tbody");
+    for (const row of tasks){
+      tb.append(el("tr", { class: "crew-task-row" },
+        el("td", { class: "iv-name" }, assetChip(row.asset_id)),
+        el("td", { text: row.crew === null ? "-" : "CREW " + row.crew }),
+        el("td", { text: row.start_min === null ? "-" : "T+" + fmtTimelineMin(row.start_min) }),
+        el("td", { text: row.end_min === null ? "-" : "T+" + fmtTimelineMin(row.end_min) }),
+        el("td", { text: row.restore_min === null ? "-" : fmtDurMin(row.restore_min) }),
+        el("td", { class: row.status === "unknown" ? "crit-cell" : "", text: row.status })));
+    }
+    box.append(el("div", { class: "crew-wrap" },
+      el("table", { class: "crew-table" },
+        el("thead", {}, el("tr", {}, ...["ASSET", "CREW", "START", "END", "RESTORE", "STATUS"]
+          .map((h) => el("th", {}, h)))),
+        tb)));
+  }
+  if (cs.interventions.length){
+    const ivs = el("div", { class: "crew-interventions" });
+    for (const iv of cs.interventions){
+      const r = iv.result;
+      const imk = r.makespan_min === null ? "UNKNOWN" : fmtTimelineMin(r.makespan_min);
+      ivs.append(el("div", { class: "crew-iv" },
+        el("span", { class: "crew-iv-name", text: iv.name || iv.id || "INTERVENTION" }),
+        el("span", { class: "inc-stat", text: "MAKESPAN " + imk }),
+        el("span", { class: "inc-stat",
+          text: "CRITICAL DOWNTIME " + fmtDurMin(r.critical_downtime_minutes) }),
+        el("span", { class: "inc-stat" + (r.critical_downtime_delta_minutes > 0 ? " crit" : ""),
+          text: "DELAY VS UNLIMITED +" + fmtDurMin(r.critical_downtime_delta_minutes) })));
+    }
+    box.append(ivs);
+  }
+  const assump = assumptionBlock(cs.assumptions, true);
   if (assump) box.append(assump);
   return box;
 }

@@ -28,6 +28,10 @@ DEFAULT_DURATION_MIN = 720
 MIN_DURATION_MIN = 15
 MAX_DURATION_MIN = 43200
 
+DEFAULT_CREWS = 1
+MIN_CREWS = 1
+MAX_CREWS = 16
+
 INTERVENTION_TYPES = ("prevent", "protect")
 
 ASSUMPTIONS = (
@@ -36,7 +40,7 @@ ASSUMPTIONS = (
     "The base impact model has no probability; impact depth is graph distance, not time. Recovery planning uses duration_min separately.",
 )
 
-_SCENARIO_KEYS = {"id", "name", "description", "duration_min", "failures", "interventions"}
+_SCENARIO_KEYS = {"id", "name", "description", "duration_min", "crews", "failures", "interventions"}
 _INTERVENTION_KEYS = {"id", "name", "type", "assets", "assumption"}
 
 
@@ -80,6 +84,14 @@ def _parse_duration_min(value, field: str, filename: str) -> int:
         raise _err(filename, field, "must be an integer 15..43200")
     if not MIN_DURATION_MIN <= value <= MAX_DURATION_MIN:
         raise _err(filename, field, "must be an integer 15..43200")
+    return value
+
+
+def _parse_crews(value, field: str, filename: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _err(filename, field, "must be an integer 1..16")
+    if not MIN_CREWS <= value <= MAX_CREWS:
+        raise _err(filename, field, "must be an integer 1..16")
     return value
 
 
@@ -146,6 +158,10 @@ def parse_scenario(data, inventory, filename: str = "scenario") -> dict:
     duration_min = DEFAULT_DURATION_MIN
     if "duration_min" in data:
         duration_min = _parse_duration_min(data["duration_min"], "duration_min", filename)
+
+    crews = None
+    if "crews" in data:
+        crews = _parse_crews(data["crews"], "crews", filename)
 
     failures = _parse_asset_list(
         _require_field(data, "failures", filename),
@@ -249,7 +265,7 @@ def parse_scenario(data, inventory, filename: str = "scenario") -> dict:
             }
         )
 
-    return {
+    parsed = {
         "id": ident,
         "name": name,
         "description": description,
@@ -257,6 +273,9 @@ def parse_scenario(data, inventory, filename: str = "scenario") -> dict:
         "failures": failures,
         "interventions": interventions,
     }
+    if crews is not None:
+        parsed["crews"] = crews
+    return parsed
 
 
 def _known_ids(inventory) -> set[str]:
@@ -455,8 +474,11 @@ def load_scenarios(root, inventory) -> list[dict]:
 
 __all__ = [
     "ASSUMPTIONS",
+    "DEFAULT_CREWS",
     "DEFAULT_DURATION_MIN",
+    "MAX_CREWS",
     "MAX_DURATION_MIN",
+    "MIN_CREWS",
     "MIN_DURATION_MIN",
     "ScenarioError",
     "parse_scenario",
