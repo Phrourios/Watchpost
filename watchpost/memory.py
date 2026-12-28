@@ -1,9 +1,9 @@
 """Operational Memory: record predictions and outcomes, compare and review.
 
-Predictions are snapshots of consequence assessments, compound incidents and
-What-If scenarios. Outcomes are observed results supplied later. Matching is a
-correlation signal only; this module never claims accuracy and never edits
-feeds or auto-applies corrections.
+Predictions are snapshots of consequence assessments, compound incidents,
+What-If scenarios and spread over time results. Outcomes are observed results
+supplied later. Matching is a correlation signal only; this module never claims
+accuracy and never edits feeds or auto-applies corrections.
 """
 
 from __future__ import annotations
@@ -24,12 +24,18 @@ class MemoryError(ValueError):
     """Raised when memory input, schema or stored data is invalid."""
 
 
-KINDS = ("consequence", "incident", "whatif")
+KINDS = ("consequence", "incident", "whatif", "spread")
 CLASSIFICATIONS = {
     "consequence": "SIMULATED",
     "whatif": "SIMULATED",
     "incident": "INFERRED",
+    "spread": "SIMULATED",
 }
+
+SPREAD_WEIGHTS_NOTE = (
+    "Modeled traversal hours, not probabilities; calibrate against recorded "
+    "outcomes before reading them as likelihoods."
+)
 
 OUTCOME_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 OUTCOME_FIELDS = {
@@ -411,6 +417,134 @@ def _record_from_scenario(scenario, recorded_at: str) -> dict | None:
     )
 
 
+def _record_from_spread_scenario(scenario, recorded_at: str) -> dict | None:
+    if not isinstance(scenario, Mapping):
+        return None
+    scenario_id = scenario.get("id")
+    if not isinstance(scenario_id, str) or not scenario_id:
+        return None
+    raw_spread = scenario.get("spread")
+    if not isinstance(raw_spread, Mapping):
+        raw_spread = scenario.get("spread_result")
+    if not isinstance(raw_spread, Mapping):
+        return None
+    spread = raw_spread
+    if not isinstance(spread.get("snapshots"), list):
+        base = spread.get("base")
+        if isinstance(base, Mapping) and isinstance(base.get("snapshots"), list):
+            spread = base
+        else:
+            return None
+    snapshots: list[tuple[int, list[str], int]] = []
+    for snap in spread.get("snapshots"):
+        if not isinstance(snap, Mapping):
+            continue
+        hour = snap.get("hour")
+        if isinstance(hour, bool) or not isinstance(hour, int) or hour < 0:
+            continue
+        if not isinstance(snap.get("affected"), list):
+            continue
+        snapshots.append(
+            (
+                hour,
+                _string_list(snap.get("affected"), sort=True),
+                _count(snap.get("critical_affected")),
+            )
+        )
+    if not snapshots:
+        return None
+    raw_hours = spread.get("hours")
+    if (
+        isinstance(raw_hours, bool)
+        or not isinstance(raw_hours, int)
+        or raw_hours < 0
+    ):
+        hours = max(item[0] for item in snapshots)
+    else:
+        hours = raw_hours
+    at_horizon = [item for item in snapshots if item[0] == hours]
+    if at_horizon:
+        final_hour, final_affected, final_critical = at_horizon[-1]
+    else:
+        final_hour, final_affected, final_critical = max(
+            snapshots, key=lambda item: item[0]
+        )
+
+    summary_raw = spread.get("summary")
+    if not isinstance(summary_raw, Mapping):
+        summary_raw = {}
+    critical = summary_raw.get("critical_affected")
+    if (
+        isinstance(critical, bool)
+        or not isinstance(critical, int)
+        or critical < 0
+    ):
+        critical = final_critical
+    entries = _string_list(spread.get("entries"), sort=True)
+    apply_hour = spread.get("apply_hour", 0)
+    if (
+        isinstance(apply_hour, bool)
+        or not isinstance(apply_hour, int)
+        or apply_hour < 0
+    ):
+        apply_hour = 0
+    summary = {
+        "entry_count": _count(
+            summary_raw.get("entry_count"), len(entries)
+        ),
+        "affected_count": _count(
+            summary_raw.get("affected_count"), len(final_affected)
+        ),
+        "critical_affected": critical,
+        "new_after_hour_zero": _count(
+            summary_raw.get("new_after_hour_zero")
+        ),
+        "first_spread_hour": None,
+    }
+    first_spread = summary_raw.get("first_spread_hour")
+    if (
+        not isinstance(first_spread, bool)
+        and isinstance(first_spread, int)
+        and first_spread >= 0
+    ):
+        summary["first_spread_hour"] = first_spread
+
+    weights = spread.get("weights")
+    note = ""
+    if isinstance(weights, Mapping) and isinstance(weights.get("note"), str):
+        note = weights.get("note")
+    if not note:
+        note = SPREAD_WEIGHTS_NOTE
+    assumptions = _string_list(
+        spread.get("assumptions"), sort=False, unique=False
+    )
+    if not assumptions:
+        assumptions = _string_list(
+            scenario.get("assumptions"), sort=False, unique=False
+        )
+    return _prediction_record(
+        kind="spread",
+        subject_id=scenario_id,
+        recorded_at=recorded_at,
+        confidence=None,
+        observed={
+            "scenario_id": scenario_id,
+            "hours": hours,
+            "apply_hour": apply_hour,
+            "entries": entries,
+        },
+        inferred={
+            "hour": final_hour,
+            "final_affected": final_affected,
+            "summary": summary,
+            "weights_note": note,
+        },
+        predicted_affected=final_affected,
+        predicted_critical=critical,
+        assumptions=assumptions,
+    )
+
+
 PREDICTION_FIELDS = frozenset(
     (
         "id",
@@ -473,10 +607,44 @@ def _valid_prediction(record) -> bool:
         isinstance(item, str) for item in assumptions
     ):
         return False
-    if not isinstance(record.get("observed"), Mapping):
+    observed = record.get("observed")
+    inferred = record.get("inferred")
+    if not isinstance(observed, Mapping) or not isinstance(inferred, Mapping):
         return False
-    if not isinstance(record.get("inferred"), Mapping):
-        return False
+    if kind == "spread":
+        if confidence is not None:
+            return False
+        expected = _prediction_id(
+            kind,
+            subject_id,
+            affected,
+            critical,
+            assumptions,
+            None,
+        )
+        if ident != expected:
+            return False
+        if observed.get("scenario_id") != subject_id:
+            return False
+        hours = observed.get("hours")
+        if (
+            isinstance(hours, bool)
+            or not isinstance(hours, int)
+            or hours < 0
+        ):
+            return False
+        final = inferred.get("final_affected")
+        if not isinstance(final, list) or not all(
+            isinstance(item, str) for item in final
+        ):
+            return False
+        if final != affected:
+            return False
+        if not isinstance(inferred.get("summary"), Mapping):
+            return False
+        note = inferred.get("weights_note")
+        if not isinstance(note, str) or not note:
+            return False
     return True
 
 
@@ -516,7 +684,7 @@ def _validate_outcome(raw, prefix: str) -> dict:
     kind = raw.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise MemoryError(
-            f"{prefix}.kind: must be one of: consequence, incident, whatif"
+            f"{prefix}.kind: must be one of: {', '.join(KINDS)}"
         )
 
     subject_id = raw.get("subject_id")
@@ -616,6 +784,10 @@ def snapshot_board(root, board, recorded_at=None) -> list[dict]:
             record = builder(row, value)
             if record is not None:
                 built[record["id"]] = record
+            if section == "scenarios":
+                spread_record = _record_from_spread_scenario(row, value)
+                if spread_record is not None:
+                    built[spread_record["id"]] = spread_record
 
     existing = _load_predictions_map(root)
     existing.update(built)
@@ -809,6 +981,7 @@ def report(root, min_sample: int = 20) -> dict:
 
 __all__ = [
     "MemoryError",
+    "SPREAD_WEIGHTS_NOTE",
     "snapshot_board",
     "record_outcomes",
     "load_predictions",
