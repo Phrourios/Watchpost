@@ -180,7 +180,9 @@ The CLI never prints tokens or keys.
 - Request and pulled bundle size: 16 MiB. Push response size: 128 KiB.
 - Up to 10000 records per bundle (bundle format limit).
 - Default timeout 10 seconds, allowed range 0.1 to 60 seconds.
-- One request per command. There is no scheduler, retry loop, background sync
-  or peer discovery.
+- One request per command or schedule job. Ordered push and pull jobs can run
+  from a signed schedule file with an external timer (`docs/FEDERATION-SCHEDULE.md`).
+  There is no retry loop, background daemon, peer discovery, automatic key
+  distribution or asymmetric signature.
 - No TLS termination in Watchpost, no outbound IP allowlist beyond URL
   validation, and no rate limiting.

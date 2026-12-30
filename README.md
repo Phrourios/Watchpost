@@ -93,6 +93,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
 - Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
+- Signed federation schedule file with ordered push and pull jobs, local key-ring verification, a timer example and offline tests (`docs/FEDERATION-SCHEDULE.md`)
 - Push notifications for KEV matches, asset criticality changes and silent feeds through ntfy, Matrix, Discord or Slack webhooks, with per-route dedupe and retry state (`tools/notify.py`, `docs/NOTIFICATIONS.md`)
 - OPSEC exposure monitor: self-collected DNS, certificate transparency, HTTP header, TLS certificate and ASN prefix observations, diffed against the previous snapshot with fixed finding levels and no risk score; collector, air-gapped import and the OPSEC view (`tools/exposure.py`, `docs/EXPOSURE.md`)
 - Local verify monitor: TCP, TLS and HTTP probes of declared targets only, content-addressed runs and drift against the previous run with fixed finding levels and no risk score; collector and the VERIFY view (`tools/verify.py`, `docs/VERIFY.md`)
@@ -119,6 +120,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox
 - `docs/FEDERATION-KEYS.md`: peer key registry, key lifecycle, key-id bundle authentication and key distribution
 - `docs/FEDERATION-TRANSPORT.md`: peer HTTP push and pull, loopback inbox endpoint and transport boundary
+- `docs/FEDERATION-SCHEDULE.md`: federation next-pieces design note and signed schedule file schema, signature rules, failure behavior and CLI
 - `docs/NOTIFICATIONS.md`: webhook routes, triggers, state, retries and notification security
 - `docs/ENGAGEMENTS.md`: engagement journal schema, authorization boundary, evidence rules, score schema and CLI
 - `docs/EXPOSURE.md`: OPSEC exposure monitor config, snapshot shape, analyzer rules, collector, CLI and air-gapped import
@@ -129,7 +131,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 
 ## Status
 
-Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry, HTTP transport and a signed schedule are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 
