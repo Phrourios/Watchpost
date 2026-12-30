@@ -90,6 +90,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - Spread over time over `feeds/access.csv`: hour-by-hour 72-hour `SIMULATED` spread, What-If interventions at a chosen hour and a ranked intervention search within a responder budget (`tools/spread.py`, `tools/ranked.py`, `docs/SPREAD.md`)
 - Operational Memory: prediction snapshots (consequence, incident, what-if and spread) and outcomes, comparison with missed and false impact, review-only correction proposals and a validation guard (`tools/memory.py`)
 - Historical backtesting and calibration bins over stored predictions and outcomes, including spread predictions, with a no-lookahead guard, review-only corrections and a CLI (`tools/backtest.py`); results never claim accuracy
+- Spread calibration report over stored spread predictions and outcomes: observed match fractions and modeled-hour coverage guarded by a minimum sample, with no probability or accuracy claim (`tools/calibrate.py`, `docs/BACKTEST.md`)
 - Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
 - Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
@@ -115,7 +116,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/SPREAD.md`: simulated spread over time along access paths, ranked interventions, assumptions and CLI
 - `docs/RECOVERY.md`: restore-time feed, time-dependent recovery planning and repair-crew scheduling rules
 - `docs/MEMORY.md`: prediction snapshots, outcome comparison, correction proposals and the validation guard
-- `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins and CLI
+- `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins, spread calibration report and CLI
 - `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox
 - `docs/FEDERATION-KEYS.md`: peer key registry, key lifecycle, key-id bundle authentication and key distribution
 - `docs/FEDERATION-TRANSPORT.md`: peer HTTP push and pull, loopback inbox endpoint and transport boundary
@@ -129,7 +130,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 
 ## Status
 
-Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting, calibration bins and the spread calibration report, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 

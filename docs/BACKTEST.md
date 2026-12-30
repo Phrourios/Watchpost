@@ -228,6 +228,129 @@ saved path. `--json` prints the full result and does not mix other lines into
 the output. Errors print `backtest: error: ...` on stderr and exit 1 without a
 traceback.
 
+## Spread calibration report
+
+`watchpost/calibrate.py` and `tools/calibrate.py` build a read-only spread
+calibration report from the same memory files. The report uses only stored
+predictions with `kind: spread` and stored outcomes with `kind: spread`. It
+reuses the backtest matching rules through `backtest.replay_backtest`, so
+`as_of` filtering, no-lookahead matching, tie-breaking and `lead_minutes` are
+identical to `run_backtest`. Spread predictions keep `confidence: null` and
+never enter the numeric-confidence calibration bins in the backtest output.
+
+The report never writes files, never assigns a probability and never claims
+accuracy. `accuracy_claim` is always `false`.
+
+### Report schema
+
+The result has exact keys: `format`, `id`, `summary`, `rows`.
+
+- `format` is `watchpost-calibration/1`.
+- `id` is `CAL-` plus the first 12 lowercase hex characters of SHA-256 over
+  canonical compact sorted-key JSON of the result without `id`. Canonical JSON
+  uses sorted keys, compact separators, UTF-8 text and rejects NaN and infinity.
+
+`summary` has exact keys:
+
+| Key | Meaning |
+| --- | --- |
+| `predictions` | Kept stored spread prediction count |
+| `outcomes` | Kept stored spread outcome count |
+| `compared` | Spread outcomes matched to a spread prediction without lookahead |
+| `matched` | Compared rows with empty missed and false sets |
+| `mismatched` | Compared rows with a nonempty missed or false set |
+| `skipped_lookahead` | Spread outcomes needing a prediction recorded later |
+| `unmatched_outcomes` | Spread outcomes with no matching spread prediction |
+| `min_sample` | Requested `min_sample` |
+| `status` | `insufficient_data` when `compared < min_sample`, else `observing_only` |
+| `observed_match_fraction` | `matched / compared` when `status` is `observing_only`, else `null` |
+| `coverage` | Modeled-hour coverage object |
+| `accuracy_claim` | Always `false` |
+| `caveat` | Correlation and sample caveat text |
+| `as_of` | Canonical UTC cutoff or `null` |
+
+`coverage` has exact keys:
+
+| Key | Meaning |
+| --- | --- |
+| `covered` | Compared rows whose observation time reached the modeled horizon |
+| `partial` | Compared rows whose observation time was before the modeled horizon |
+| `coverage_fraction` | `covered / compared` when `status` is `observing_only`, else `null` |
+| `modeled_hours` | `min`, `median` and `max` of `modeled_hours` over compared rows; all `null` when none |
+
+Each row in `rows` has exact keys:
+
+- `outcome_id`, `prediction_id`, `subject_id`
+- `prediction_recorded_at`, `observed_at`, `lead_minutes`
+- `modeled_hours`, `coverage` (`covered` or `partial`)
+- `predicted_affected`, `actual_affected`, `missed_affected`,
+  `false_affected`
+- `status` (`match` or `mismatch`)
+
+Rows follow the backtest comparison order: outcomes in ascending
+`(observed_at, id)` order. Rows carry no confidence or probability field.
+
+### Modeled-hour coverage rules
+
+The stored outcome schema has no impact-hour field. Coverage therefore uses
+the two stored timestamps and the stored spread horizon:
+
+- `modeled_hours` is the prediction's stored `observed.hours` value, a
+  non-negative integer. Operational Memory rejects spread records without it.
+- `lead_minutes` is the backtest comparison value: the floor of elapsed seconds
+  between the prediction's `recorded_at` and the outcome's `observed_at`,
+  divided by 60, and never negative. Outcomes observed before the prediction
+  are counted in `skipped_lookahead` and produce no row.
+- A row is `covered` when `lead_minutes >= modeled_hours * 60`. This means the
+  outcome was observed at or after the modeled horizon.
+- A row is `partial` when `lead_minutes < modeled_hours * 60`. This means the
+  outcome was observed before the modeled horizon.
+- A horizon of `0` hours is `covered` for any compared outcome because
+  `lead_minutes` is never negative.
+- Coverage does not measure intermediate-hour accuracy, spread speed or the
+  time of impact. It only records whether the observation timestamp reached
+  the stored modeled horizon.
+
+### Guards and validation
+
+- `min_sample` is an integer from 1 to 10000. Booleans, floats, strings, zero
+  and out-of-range values raise `CalibrationError`.
+- An invalid `as_of` raises `CalibrationError`. `CalibrationError` is a
+  `ValueError` subclass.
+- `status` is `insufficient_data` when `compared < min_sample`, else
+  `observing_only`. When `status` is `insufficient_data`,
+  `observed_match_fraction` and `coverage.coverage_fraction` are `null`.
+  Counts and rows are still reported.
+- `observing_only` means a sample passed a minimum threshold for observation.
+  It does not mean the model is validated, calibrated or accurate.
+- Malformed stored JSONL lines and invalid stored records are skipped by
+  `load_predictions` and `load_outcomes`, as in Operational Memory.
+- The report is read-only and deterministic. Two runs on the same input give
+  the same bytes with sorted JSON keys.
+
+### CLI
+
+```sh
+python3 tools/calibrate.py run --root .
+python3 tools/calibrate.py run --root . --as-of 2026-12-23T12:00:00Z
+python3 tools/calibrate.py run --root . --min-sample 20
+python3 tools/calibrate.py run --root . --json
+```
+
+Options:
+
+- `--root`: Watchpost root directory, default `.`.
+- `--as-of`: optional ISO-8601 cutoff timestamp.
+- `--min-sample`: minimum compared spread rows before rates are reported,
+  default 20.
+- `--json`: print the full result as JSON.
+
+Text mode prints one line with the report id, counts, statuses,
+`observed_match_fraction`, coverage counts, `coverage_fraction` and
+`accuracy_claim=false`. `--json` prints the full result and does not mix other
+lines into the output. Errors print `calibrate: error: ...` on stderr and exit
+1 without a traceback. There is no save option; the command writes no files.
+
 ## Limits
 
 - Backtesting measures correlation between stored model output and recorded
@@ -243,3 +366,9 @@ traceback.
 - Correction proposals are short review prompts, not automatic model fixes.
 - A result id changes when any content in the result changes.
 - Tests for this module are offline and deterministic in `tests/test_backtest.py`.
+- The spread calibration report measures correlation and timestamp coverage
+  only. It has no probability calibration, no impact-hour model and no
+  causation claim. A synthetic fixture shows the report mechanics, not
+  evidence that the spread model is calibrated.
+- Spread calibration tests are offline and deterministic in
+  `tests/test_calibrate.py`.
