@@ -272,6 +272,21 @@ python3 tools/federation_sync.py pull --root . --peer lab-b --timeout 10
 python3 tools/federation_sync.py status --root . --json
 ```
 
+Run ordered push and pull jobs from a signed schedule at
+`config/federation/schedule.json`:
+
+```bash
+python3 tools/federation_sync.py schedule-sign --root . --file schedule.draft.json
+python3 tools/federation_sync.py schedule-validate --root . --json
+python3 tools/federation_sync.py schedule-run --root . --dry-run
+python3 tools/federation_sync.py schedule-run --root .
+```
+
+The schedule is signed and verified with the local peer key in the key ring.
+A tampered or invalid schedule is refused before any request runs. The
+schedule file is mode 600 in a mode 700 `config/federation/` directory. See
+`docs/FEDERATION-SCHEDULE.md` for the schema, draft format and failure rules.
+
 The loopback server accepts `POST /federation/inbox` when a peer token is
 configured. Peer URLs must be HTTPS except loopback hosts. Keep key and token
 files mode 600 under `config/federation/`. See `docs/FEDERATION-KEYS.md` and
@@ -395,6 +410,36 @@ WantedBy=timers.target
 docs/NOTIFICATIONS.md). Keep it `chmod 600`; the file is a secret. If the
 board timer above already runs, drop the first `ExecStart` line from the
 notify unit instead of building twice.
+
+Run the signed federation schedule on a timer. The schedule file is
+`config/federation/schedule.json`; show the full path in `--root` so the unit
+finds the same root as the board timer:
+
+```ini
+# ~/.config/systemd/user/watchpost-federation.service
+[Unit]
+Description=Watchpost signed federation schedule
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/tools/federation_sync.py schedule-run --root %h/Work/phrourios/security/Watchpost
+
+# ~/.config/systemd/user/watchpost-federation.timer
+[Unit]
+Description=Run Watchpost federation schedule hourly
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user enable --now watchpost-federation.timer
+```
+
+A failed run stops at the failed job and exits nonzero. The next timer firing
+validates the schedule again and retries from the first job. See
+`docs/FEDERATION-SCHEDULE.md`.
 
 ## Tests
 
