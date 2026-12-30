@@ -150,8 +150,9 @@ key.
 ## Limits
 
 - Peer keys, key-id verification and HTTP push and pull are built (`FEDERATION-KEYS.md`,
-  `FEDERATION-TRANSPORT.md`). There is no peer discovery, automatic key distribution, push
-  schedule or signing service.
+  `FEDERATION-TRANSPORT.md`). A signed local push and pull schedule runs from an external
+  timer (`FEDERATION-SCHEDULE.md`). There is no peer discovery, automatic key distribution or
+  signing service.
 - No PKI, automatic key exchange or asymmetric signatures exist. Key rotation and local
   revocation are manual registry operations. HMAC is a shared secret.
 - Bundles are plaintext JSON. Sanitization limits what leaves the installation; it is not

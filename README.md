@@ -90,9 +90,11 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - Spread over time over `feeds/access.csv`: hour-by-hour 72-hour `SIMULATED` spread, What-If interventions at a chosen hour and a ranked intervention search within a responder budget (`tools/spread.py`, `tools/ranked.py`, `docs/SPREAD.md`)
 - Operational Memory: prediction snapshots (consequence, incident, what-if and spread) and outcomes, comparison with missed and false impact, review-only correction proposals and a validation guard (`tools/memory.py`)
 - Historical backtesting and calibration bins over stored predictions and outcomes, including spread predictions, with a no-lookahead guard, review-only corrections and a CLI (`tools/backtest.py`); results never claim accuracy
+- Spread calibration report over stored spread predictions and outcomes: observed match fractions and modeled-hour coverage guarded by a minimum sample, with no probability or accuracy claim (`tools/calibrate.py`, `docs/BACKTEST.md`)
 - Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
 - Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
+- Signed federation schedule file with ordered push and pull jobs, local key-ring verification, a timer example and offline tests (`docs/FEDERATION-SCHEDULE.md`)
 - Push notifications for KEV matches, asset criticality changes and silent feeds through ntfy, Matrix, Discord or Slack webhooks, with per-route dedupe and retry state (`tools/notify.py`, `docs/NOTIFICATIONS.md`)
 - OPSEC exposure monitor: self-collected DNS, certificate transparency, HTTP header, TLS certificate and ASN prefix observations, diffed against the previous snapshot with fixed finding levels and no risk score; collector, air-gapped import and the OPSEC view (`tools/exposure.py`, `docs/EXPOSURE.md`)
 - Local verify monitor: TCP, TLS and HTTP probes of declared targets only, content-addressed runs and drift against the previous run with fixed finding levels and no risk score; collector and the VERIFY view (`tools/verify.py`, `docs/VERIFY.md`)
@@ -115,10 +117,11 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/SPREAD.md`: simulated spread over time along access paths, ranked interventions, assumptions and CLI
 - `docs/RECOVERY.md`: restore-time and cost feeds, time-dependent recovery planning, repair-crew scheduling and cost model rules
 - `docs/MEMORY.md`: prediction snapshots, outcome comparison, correction proposals and the validation guard
-- `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins and CLI
+- `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins, spread calibration report and CLI
 - `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox
 - `docs/FEDERATION-KEYS.md`: peer key registry, key lifecycle, key-id bundle authentication and key distribution
 - `docs/FEDERATION-TRANSPORT.md`: peer HTTP push and pull, loopback inbox endpoint and transport boundary
+- `docs/FEDERATION-SCHEDULE.md`: federation next-pieces design note and signed schedule file schema, signature rules, failure behavior and CLI
 - `docs/NOTIFICATIONS.md`: webhook routes, triggers, state, retries and notification security
 - `docs/ENGAGEMENTS.md`: engagement journal schema, authorization boundary, evidence rules, score schema and CLI
 - `docs/EXPOSURE.md`: OPSEC exposure monitor config, snapshot shape, analyzer rules, collector, CLI and air-gapped import
