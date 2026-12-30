@@ -44,10 +44,10 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 |---|---|
 | `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
 | `server.py` | loopback static server with basic auth, kiosk token, strict headers and the read-only query API (`docs/QUERY-API.md`) |
-| `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
+| `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, calibrate, federation, federation keys, transport, rendering and HTTP modules |
 | `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, `exposure.json`, and `scenarios/*.json`, `engagements/*.json` |
 | `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py`, `verify.py`, `enrich.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `calibrate.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py`, `verify.py`, `enrich.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -237,6 +237,19 @@ python3 tools/backtest.py run --root . --min-sample 20 --min-bin-sample 20 --sav
 `board.py` also runs the backtest at the build timestamp and adds
 `backtest`, `backtest_summary` and `calibration` to `board.json`. See
 `docs/BACKTEST.md`.
+
+Report observed spread match counts and modeled-hour coverage with the
+read-only spread calibration report:
+
+```bash
+python3 tools/calibrate.py run --root .
+python3 tools/calibrate.py run --root . --json
+python3 tools/calibrate.py run --root . --min-sample 20
+```
+
+The report stays `insufficient_data` below `--min-sample`, keeps spread rows
+out of the numeric-confidence bins and makes no probability or accuracy claim.
+See `docs/BACKTEST.md`.
 
 The peer key registry lives in `config/federation/peers.json`. Manage shared
 keys through `tools/federation.py`, then check the redacted status:
@@ -441,6 +454,6 @@ fixtures, and server tests bind loopback ephemeral ports only.
 
 Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence
 engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with
-historical backtesting and calibration bins, and Stage 6 federation with peer
+historical backtesting, calibration bins and the spread calibration report, and Stage 6 federation with peer
 keys and HTTP transport. Generated files (`data/`, `web/index.html`,
 `web/wall.html`) are ignored by git; never commit them.
