@@ -86,7 +86,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - Dependency impact and single-points-of-failure analysis from the asset graph; assessments keep their assumptions visible
 - Modeled attack paths over `feeds/access.csv` with ATT&CK technique labels, and compound incidents for overlapping correlated events
 - What-If scenarios in `feeds/scenarios/*.json`: baseline impact, prevent/protect interventions, reduction comparison and a CLI (`tools/whatif.py`)
-- Time-dependent recovery planning from `feeds/recovery.csv`: restore times, asset-hours, downtime timeline, intervention downtime reductions and deterministic repair-crew scheduling with a crew limit and makespan (`tools/recovery.py`)
+- Time-dependent recovery planning from `feeds/recovery.csv`: restore times, asset-hours, downtime timeline, intervention downtime reductions and deterministic repair-crew scheduling with a crew limit and makespan (`tools/recovery.py`); optional per-currency downtime cost arithmetic from `feeds/costs.csv` with unknown assets listed and no currency conversion
 - Spread over time over `feeds/access.csv`: hour-by-hour 72-hour `SIMULATED` spread, What-If interventions at a chosen hour and a ranked intervention search within a responder budget (`tools/spread.py`, `tools/ranked.py`, `docs/SPREAD.md`)
 - Operational Memory: prediction snapshots (consequence, incident, what-if and spread) and outcomes, comparison with missed and false impact, review-only correction proposals and a validation guard (`tools/memory.py`)
 - Historical backtesting and calibration bins over stored predictions and outcomes, including spread predictions, with a no-lookahead guard, review-only corrections and a CLI (`tools/backtest.py`); results never claim accuracy
@@ -115,7 +115,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 - `docs/INVENTORY.md`: asset and dependency format, importer, correlation rules, impact and assumptions
 - `docs/CONSEQUENCE.md`: attack path model, compound incidents, What-If schema and intervention rules
 - `docs/SPREAD.md`: simulated spread over time along access paths, ranked interventions, assumptions and CLI
-- `docs/RECOVERY.md`: restore-time feed, time-dependent recovery planning and repair-crew scheduling rules
+- `docs/RECOVERY.md`: restore-time and cost feeds, time-dependent recovery planning, repair-crew scheduling and cost model rules
 - `docs/MEMORY.md`: prediction snapshots, outcome comparison, correction proposals and the validation guard
 - `docs/BACKTEST.md`: historical backtesting, no-lookahead rules, comparison schema, calibration bins, spread calibration report and CLI
 - `docs/FEDERATION.md`: bundle format, privacy allowlist, checksum and optional HMAC, quarantine inbox

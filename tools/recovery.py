@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run Watchpost recovery planning and deterministic crew scheduling.
 
-Reads ``root/feeds/assets.csv``, ``root/feeds/dependencies.csv`` and
-``root/feeds/recovery.csv``. With ``--scenario`` it plans one scenario file;
-otherwise it plans every JSON scenario in ``root/feeds/scenarios``. ``--crews``
-sets the crew count (1..16; default 1, or the scenario's ``crews`` field when
-the option is absent). ``--json`` prints machine-readable output.
+Reads ``root/feeds/assets.csv``, ``root/feeds/dependencies.csv``,
+``root/feeds/recovery.csv`` and optional ``root/feeds/costs.csv``. With
+``--scenario`` it plans one scenario file; otherwise it plans every JSON
+scenario in ``root/feeds/scenarios``. ``--crews`` sets the crew count (1..16;
+default 1, or the scenario's ``crews`` field when the option is absent).
+``--json`` prints machine-readable output. Downtime cost appears when
+``feeds/costs.csv`` has rows and is SIMULATED model arithmetic, not
+probability.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from watchpost.inventory import InventoryError, load_inventory  # noqa: E402
 from watchpost.recovery import (  # noqa: E402
     DEFAULT_CREWS,
     RecoveryError,
+    load_costs,
     load_recovery,
     recovery_plan,
 )
@@ -37,6 +41,28 @@ def _makespan_text(value) -> str:
     return "unknown" if value is None else f"{value}m"
 
 
+def _cost_text(cost) -> str:
+    if not cost:
+        return ""
+    parts = []
+    for currency in cost["currencies"]:
+        bucket = cost["by_currency"].get(currency)
+        if not bucket:
+            continue
+        parts.append(f"{currency} {bucket['downtime_cost']:.2f}")
+    if parts:
+        text = " cost=" + ",".join(parts)
+    elif cost["unknown_assets"]:
+        text = " cost=unknown"
+    else:
+        text = " cost=0.00"
+    if cost["mixed_currencies"]:
+        text += " mixed_currencies=true"
+    if cost["unknown_assets"]:
+        text += " cost_unknown=" + ",".join(cost["unknown_assets"])
+    return text
+
+
 def _format_text(plan: dict) -> str:
     cs = plan.get("crew_schedule")
     if cs is None:
@@ -45,7 +71,16 @@ def _format_text(plan: dict) -> str:
             f"{plan['scenario_id']}: horizon={plan['horizon_min']}m "
             f"baseline downtime={baseline['downtime_minutes']}m "
             f"critical={baseline['critical_downtime_minutes']}m"
+            f"{_cost_text(baseline.get('cost'))}"
         ]
+        for row in plan["interventions"]:
+            result = row["result"]
+            lines.append(
+                f"  {row['id']} ({row['type']}): "
+                f"downtime={result['downtime_minutes']}m "
+                f"critical={result['critical_downtime_minutes']}m"
+                f"{_cost_text(result.get('cost'))}"
+            )
     else:
         baseline = cs["baseline"]
         lines = [
@@ -55,6 +90,7 @@ def _format_text(plan: dict) -> str:
             f"critical={baseline['critical_downtime_minutes']}m "
             f"makespan={_makespan_text(baseline['makespan_min'])} "
             f"delta_critical={baseline['critical_downtime_delta_minutes']}m"
+            f"{_cost_text(baseline.get('cost'))}"
         ]
         for row in baseline["assets"]:
             if not row["direct_failed"]:
@@ -76,6 +112,7 @@ def _format_text(plan: dict) -> str:
                 f"makespan={_makespan_text(result['makespan_min'])} "
                 f"critical={result['critical_downtime_minutes']}m "
                 f"delta_critical={result['critical_downtime_delta_minutes']}m"
+                f"{_cost_text(result.get('cost'))}"
             )
     best = plan["best_downtime_intervention"]
     lines.append(f"  best: {best if best is not None else 'none'}")
@@ -113,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         inventory = load_inventory(root)
         recovery_times = load_recovery(root, inventory)
+        costs = load_costs(root, inventory)
+        cost_map = costs if costs else None
         if args.scenario is not None:
             path = Path(args.scenario)
             if not path.is_absolute() and not path.exists():
@@ -138,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
                     recovery_times,
                     horizon_min=args.horizon,
                     crews=crew_count,
+                    costs=cost_map,
                 )
             )
     except (ScenarioError, InventoryError, RecoveryError, OSError) as exc:

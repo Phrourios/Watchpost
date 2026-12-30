@@ -8,7 +8,9 @@ labelled `SIMULATED` and lists its assumptions.
 
 The model does not predict probability. It answers when the modeled assets
 come back under the stated assumptions. An optional deterministic crew
-schedule adds repair-crew sequencing with a crew count setting.
+schedule adds repair-crew sequencing with a crew count setting. An optional
+hourly cost feed turns downtime into per-currency cost arithmetic labelled
+`SIMULATED`, not probability.
 
 ## Scenario horizon
 
@@ -48,6 +50,53 @@ mapping.
 
 The seed file estimates all 12 assets in `feeds/assets.csv` with source
 `seed`, for example `office-fiber` at 720 minutes and `vpn-hub` at 120 minutes.
+
+## `feeds/costs.csv`
+
+Optional hourly cost feed. Header (exact order):
+
+```
+asset_id,cost_per_hour,currency,source
+```
+
+| Column | Rule |
+|---|---|
+| `asset_id` | inventory asset id: `a-z`, `0-9`, `_`, `.`, `-`; 1-64 chars; unique; must exist in the inventory when one is supplied |
+| `cost_per_hour` | decimal number from `0` to `1000000` inclusive, at most 2 decimal places; digits only with an optional decimal point, no sign, exponent, thousands separator or currency symbol |
+| `currency` | exactly 3 uppercase ASCII letters, for example `USD` or `EUR` |
+| `source` | provenance label, up to 64 characters; default `manual` when blank |
+
+Blank lines and rows whose first cell starts with `#` are ignored. The header
+is the first non-blank, non-comment row. Duplicate `asset_id` rows are
+rejected. When `load_costs(root, inventory)` is given an inventory, every row
+must reference a known asset id. Invalid UTF-8, malformed CSV and schema errors
+raise `RecoveryError` with the file name and line number, for example
+`feeds/costs.csv:4: ...`. A missing `feeds/costs.csv`, an empty file or a
+header-only file returns an empty mapping. A missing file returns `{}`.
+
+`watchpost/recovery.py` exposes `parse_costs_csv(text, filename)` and
+`load_costs(root, inventory=None)`. Both return a dict of
+`CostRate(asset_id, cost_per_hour, currency, source)` sorted by `asset_id`.
+`cost_per_hour` is a `Decimal`. `0` is a known zero hourly cost and is
+different from a missing row.
+
+The seed file prices all 12 assets in `feeds/assets.csv` in `USD` with source
+`seed`:
+
+| `asset_id` | `cost_per_hour` | `currency` |
+|---|---|---|
+| `acme-isp` | 1500.00 | USD |
+| `build-01` | 250.00 | USD |
+| `cloud-backup` | 120.00 | USD |
+| `edge-gw-01` | 800.00 | USD |
+| `forgejo` | 300.00 | USD |
+| `internal-app` | 450.00 | USD |
+| `internal-db` | 900.00 | USD |
+| `isp-upstream` | 1200.00 | USD |
+| `mail-relay` | 200.00 | USD |
+| `office-fiber` | 2000.00 | USD |
+| `office-power` | 1000.00 | USD |
+| `vpn-hub` | 600.00 | USD |
 
 ## Model rules
 
@@ -108,6 +157,85 @@ Each recovery variant has these keys:
 critical downtime reduction, then the largest downtime reduction; ties keep
 input order. It is null when no intervention has a positive reduction on
 either measure.
+
+## Cost model
+
+Cost reporting is enabled when `recovery_plan(..., costs=...)` receives a
+mapping, including an empty mapping. `board.py` and `tools/recovery.py` load
+`feeds/costs.csv` and pass the mapping when the file has at least one row. A
+missing, empty or header-only `feeds/costs.csv` leaves cost fields out of the
+plan.
+
+1. Each variant computes cost from its own `assets` rows. Each row has
+   `downtime_min` integrated with the same timeline snapshot rule as the plain
+   variant, or from the crew-scheduled recovery times for a crew-scheduled
+   variant. Asset cost is `downtime_min / 60 * cost_per_hour`. Critical cost
+   uses the same formula for rows where `critical` is true (criticality 4 or
+   5).
+2. No currency conversion. Affected assets with known cost rows are grouped by
+   the currency on their cost row. Each currency subtotal sums only priced
+   affected assets in that currency. When the priced affected assets use more
+   than one currency, `mixed_currencies` is true and each currency keeps its
+   own subtotal. The model never adds different currencies together and never
+   converts between currencies.
+3. Missing cost rows stay unknown. Each affected asset with no cost row is
+   listed in `unknown_assets`; affected critical assets without a row are also
+   listed in `unknown_critical_assets`. Unknown assets contribute nothing to
+   any currency subtotal and are not treated as zero. A known row with
+   `cost_per_hour` of `0` contributes `0.00` and is not unknown.
+4. Currency subtotal amounts use exact `Decimal` arithmetic and round to 2
+   decimal places with `ROUND_HALF_UP`. Per-currency `asset_hours` and
+   `critical_asset_hours` round to 2 decimal places.
+5. Cost is SIMULATED model arithmetic, not probability or a validated loss
+   estimate. `best_downtime_intervention` still picks by critical downtime
+   minutes then total downtime minutes, not by cost, because currencies may
+   differ and cost rows may be missing.
+
+When costs are supplied, every plain variant and every crew-scheduled variant
+adds a `cost` key:
+
+```json
+{
+  "classification": "SIMULATED",
+  "label": "SIMULATED model arithmetic, not probability.",
+  "affected_count": 2,
+  "currencies": ["USD"],
+  "by_currency": {
+    "USD": {
+      "downtime_cost": 1800.0,
+      "critical_downtime_cost": 1800.0,
+      "asset_hours": 4.0,
+      "critical_asset_hours": 4.0,
+      "downtime_minutes": 240,
+      "critical_downtime_minutes": 240,
+      "known_assets": ["forgejo", "vpn-hub"]
+    }
+  },
+  "mixed_currencies": false,
+  "unknown_assets": [],
+  "unknown_critical_assets": [],
+  "assumptions": [
+    "Downtime cost is SIMULATED model arithmetic, not probability.",
+    "Hourly costs from feeds/costs.csv are operator estimates.",
+    "Downtime cost = asset downtime minutes / 60 * cost_per_hour; no cost model is validated.",
+    "No currency conversion is applied; subtotals are reported per currency.",
+    "Missing cost rows stay unknown and contribute nothing to cost subtotals."
+  ]
+}
+```
+
+`affected_count` is the number of affected assets in the variant. `currencies`
+lists only currencies that have at least one priced affected asset, sorted.
+`by_currency` has the same keys. Each currency bucket has `downtime_cost`,
+`critical_downtime_cost`, `asset_hours`, `critical_asset_hours`,
+`downtime_minutes`, `critical_downtime_minutes` and sorted `known_assets`.
+`unknown_assets` and `unknown_critical_assets` are sorted. When no affected
+asset has a cost row, `currencies` and `by_currency` are empty and
+`unknown_assets` lists all affected assets. When no asset is affected,
+`affected_count` is 0 and both subtotal objects and unknown lists are empty.
+
+When costs are supplied, the plan `assumptions` list also appends these 5 cost
+assumptions after the plain or crew assumptions.
 
 ## Crew scheduling
 
@@ -194,6 +322,12 @@ When a crew setting is active, `recovery_plan` adds:
   unknown restore times stay unknown and down.
 - Impacted assets recover when all failed upstream dependencies recover, using
   crew-scheduled direct restore times.
+- Downtime cost is SIMULATED model arithmetic, not probability.
+- Hourly costs from `feeds/costs.csv` are operator estimates.
+- Downtime cost = asset downtime minutes / 60 * `cost_per_hour`; no cost model
+  is validated.
+- No currency conversion is applied; subtotals are reported per currency.
+- Missing cost rows stay unknown and contribute nothing to cost subtotals.
 
 ## Limits
 
@@ -207,6 +341,15 @@ When a crew setting is active, `recovery_plan` adds:
 - Protected assets stay up for the whole horizon by assumption.
 - Crew scheduling assumes one asset needs one crew for its whole `restore_min`
   and a crew is free as soon as its current task ends.
+- Hourly costs are operator estimates, not measured loss data or financial
+  advice.
+- The cost model has no currency conversion, inflation, time-varying rates,
+  taxes, SLA penalties, recovery labor cost or revenue loss model.
+- Cost uses modeled downtime from the SIMULATED recovery timeline, not observed
+  outage cost.
+- Mixed currencies are reported as separate per-currency subtotals with no
+  combined total.
+- Missing cost rows stay unknown and contribute nothing to currency subtotals.
 
 ## Example
 
@@ -228,6 +371,24 @@ minutes affects 8 assets, all recovered at minute 720. Baseline downtime is
 5760 asset-minutes (96.0 asset-hours), critical downtime is 4320 minutes
 (72.0 critical asset-hours), and the best intervention is `priority-path`.
 
+With the seed `feeds/costs.csv` (all 12 assets priced in USD):
+
+- `vpn-exploit` baseline cost is 1800.00 USD, critical cost 1800.00 USD.
+  `patch-vpn` has 0.00 USD cost (no affected assets). `cut-path` costs 1200.00
+  USD, critical 1200.00 USD. All affected assets have cost rows.
+- `fiber-cut` baseline cost is 64440.00 USD, critical cost 60600.00 USD.
+  `backup-link` costs 47640.00 USD, critical 43800.00 USD.
+  `critical-services` costs 44640.00 USD, critical 40800.00 USD.
+  `priority-path` costs 27840.00 USD, critical 24000.00 USD.
+- Both seed scenarios have one direct failure, so the default 1-crew schedule
+  finishes each direct task from minute 0 and reports the same cost as the
+  plain variant. With more crews or multiple direct failures, a crew-scheduled
+  variant reports cost from its own scheduled `downtime_min` values.
+- With the seed files, `unknown_assets` is empty and `mixed_currencies` is
+  false. A partial cost file lists missing affected assets in `unknown_assets`
+  and leaves them out of subtotals. A cost file with rows in USD and EUR
+  reports one subtotal per currency and sets `mixed_currencies` true.
+
 ## CLI
 
 ```bash
@@ -238,27 +399,37 @@ python3 board.py --root . --crews 2
 ```
 
 `tools/recovery.py` reads `feeds/assets.csv`, `feeds/dependencies.csv`,
-`feeds/recovery.csv` and scenario files. With `--scenario` it plans one
-scenario; otherwise it plans every scenario in `feeds/scenarios`. `--crews`
-sets the crew count (1..16); when absent it uses the scenario `crews` field or
-default `1`. `--horizon` overrides the scenario horizon. `--json` prints the
-plan object, or `{"scenarios": [...]}` for all. Invalid input exits 1 with a
-clean `recovery: error:` line. `board.py --crews N` overrides the crew count
-for every board scenario; without it each scenario uses its `crews` field or
-default `1`.
+`feeds/recovery.csv`, optional `feeds/costs.csv` and scenario files. With
+`--scenario` it plans one scenario; otherwise it plans every scenario in
+`feeds/scenarios`. `--crews` sets the crew count (1..16); when absent it uses
+the scenario `crews` field or default `1`. `--horizon` overrides the scenario
+horizon. `--json` prints the plan object, or `{"scenarios": [...]}` for all,
+including `cost` objects when `feeds/costs.csv` has rows. Text output prints
+baseline and intervention cost per currency, marks `mixed_currencies` and
+lists `cost_unknown=` asset ids when present. Invalid input, including invalid
+`feeds/costs.csv`, exits 1 with a clean `recovery: error:` line. In the seed
+run, `python3 tools/recovery.py --root . --scenario feeds/scenarios/vpn-exploit.json --crews 2`
+prints `cost=USD 1800.00` for the baseline and `cost=USD 1200.00` for
+`cut-path`. `board.py --crews N` overrides the crew count for every board
+scenario; without it each scenario uses its `crews` field or default `1`.
 
 ## Board and UI use
 
 The recovery engine returns plain JSON with stable keys and deterministic
 ordering. `board.py` attaches the plan to each board scenario as `recovery`,
 including `crew_schedule` with the default crew count `1` or the scenario
-`crews` value. The authenticated CONSEQUENCE view shows the horizon, baseline
-timeline, intervention downtime reductions and the best intervention by
+`crews` value, and `cost` blocks when `feeds/costs.csv` has rows. The
+authenticated CONSEQUENCE recovery block shows the horizon, baseline timeline,
+cost per currency for baseline, interventions and crew-scheduled variants,
+the `SIMULATED` cost label and label text, mixed-currency notice, unknown cost
+asset list, intervention downtime reductions and the best intervention by
 downtime, plus a crew schedule block with the `SIMULATED` label, crew count,
-makespan, scheduled critical downtime and asset-hours, the delay against the
-unlimited-crew result, per-asset crew/start/end rows and the crew assumptions.
-Use the `SIMULATED` label and the assumptions list next to every view. The wall
-payload and wall page do not expose recovery plans, crew schedules or asset
-recovery rows, because they contain inventory asset ids and criticality. No
-new data file is written by the engine; it reads `feeds/recovery.csv` and the
-parsed scenario.
+makespan, scheduled critical downtime and asset-hours, scheduled cost, the
+delay against the unlimited-crew result, per-asset crew/start/end rows and the
+crew assumptions. All dynamic values are rendered with `textContent` through
+the `el` helper, never `innerHTML`. Use the `SIMULATED` label and the
+assumptions list next to every view. The wall payload and wall page do not
+expose recovery plans, crew schedules, cost data, cost currencies or asset
+recovery rows, because they contain inventory asset ids, criticality and
+operator cost inputs. No new data file is written by the engine; it reads
+`feeds/recovery.csv`, optional `feeds/costs.csv` and the parsed scenario.
