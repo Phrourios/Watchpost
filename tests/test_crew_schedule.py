@@ -793,7 +793,8 @@ class CrewBoardUiTests(unittest.TestCase):
                         )
                     ],
                 ]:
-                    self.assertEqual(set(variant), CREW_VARIANT_KEYS)
+                    self.assertEqual(set(variant), CREW_VARIANT_KEYS | {"cost"})
+                    self.assertEqual(variant["cost"]["classification"], "SIMULATED")
                     for row in variant["assets"]:
                         self.assertEqual(set(row), CREW_ASSET_KEYS)
                     self.assertEqual(

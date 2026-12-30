@@ -197,9 +197,11 @@ schema and the no-accuracy-claim caveat.
 ## Recovery, memory and federation
 
 Restore times live in `feeds/recovery.csv` (`asset_id,restore_min,reason,source`).
-Scenarios may set `duration_min` (default 720). `board.py` attaches a
+Scenarios may set `duration_min` (default 720). Optional hourly costs live in
+`feeds/costs.csv` (`asset_id,cost_per_hour,currency,source`) and add
+per-currency `SIMULATED` cost arithmetic. `board.py` attaches a
 `recovery` plan to each scenario and the Consequence view shows the downtime
-timeline and comparison. See `docs/RECOVERY.md`.
+timeline, comparison and cost. See `docs/RECOVERY.md`.
 
 Operational Memory records predictions and outcomes under `data/memory/`.
 `board.py` snapshots predictions on every build; record outcomes and view the

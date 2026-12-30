@@ -28,7 +28,7 @@ from .memory import report as memory_report
 from .memory import snapshot_board as snapshot_memory
 from .normalize import normalize_record
 from .providers import providers_report
-from .recovery import DEFAULT_CREWS, load_recovery, recovery_plan, validate_crews
+from .recovery import DEFAULT_CREWS, load_costs, load_recovery, recovery_plan, validate_crews
 from .schema import SchemaError, validate_event
 from .spread import DEFAULT_BUDGET as SPREAD_BUDGET
 from .spread import DEFAULT_HOURS as SPREAD_HOURS
@@ -587,6 +587,8 @@ def build(
     incidents_payload = compound_incidents(assessments)
     incidents_summary = incident_summary(incidents_payload)
     recovery_times = load_recovery(root, inventory)
+    costs = load_costs(root, inventory)
+    cost_map = costs if costs else None
     scenarios_payload = []
     for row in load_scenarios(root, inventory):
         evaluated = evaluate_scenario(inventory, row)
@@ -594,7 +596,11 @@ def build(
         if scenario_crews is None:
             scenario_crews = row.get("crews", DEFAULT_CREWS)
         evaluated["recovery"] = recovery_plan(
-            inventory, row, recovery_times, crews=scenario_crews
+            inventory,
+            row,
+            recovery_times,
+            crews=scenario_crews,
+            costs=cost_map,
         )
         evaluated["ranked"] = rank_interventions(
             inventory,

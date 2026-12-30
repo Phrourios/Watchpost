@@ -464,6 +464,42 @@ function normTimelineRow(t){
     critical_count: countOr(t.critical_count, crit.length),
   };
 }
+function normCostBucket(b){
+  if (!isObj(b)) return null;
+  return {
+    downtime_cost: Math.max(0, numOr(b.downtime_cost, 0)),
+    critical_downtime_cost: Math.max(0, numOr(b.critical_downtime_cost, 0)),
+    asset_hours: Math.max(0, numOr(b.asset_hours, 0)),
+    critical_asset_hours: Math.max(0, numOr(b.critical_asset_hours, 0)),
+    downtime_minutes: intOr(b.downtime_minutes, 0),
+    critical_downtime_minutes: intOr(b.critical_downtime_minutes, 0),
+    known_assets: strList(b.known_assets),
+  };
+}
+function normVariantCost(c){
+  if (!isObj(c)) return null;
+  const byCurrency = {};
+  if (isObj(c.by_currency)){
+    for (const cur of Object.keys(c.by_currency)){
+      if (!/^[A-Z]{3}$/.test(cur)) continue;
+      const bucket = normCostBucket(c.by_currency[cur]);
+      if (bucket) byCurrency[cur] = bucket;
+    }
+  }
+  let currencies = strList(c.currencies).filter((cur) => /^[A-Z]{3}$/.test(cur));
+  if (!currencies.length) currencies = Object.keys(byCurrency).sort();
+  return {
+    classification: strOr(c.classification, "").trim() || "SIMULATED",
+    label: strOr(c.label, "") || "SIMULATED model arithmetic, not probability.",
+    affected_count: clampInt(c.affected_count, 0, 99999, 0),
+    currencies,
+    by_currency: byCurrency,
+    mixed_currencies: c.mixed_currencies === true,
+    unknown_assets: strList(c.unknown_assets),
+    unknown_critical_assets: strList(c.unknown_critical_assets),
+    assumptions: strList(c.assumptions),
+  };
+}
 function normVariant(v){
   if (!isObj(v)) return null;
   const assets = Array.isArray(v.assets) ? v.assets.map(normRecoveryAsset).filter(Boolean) : [];
@@ -482,6 +518,7 @@ function normVariant(v){
     unrecovered: strList(v.unrecovered),
     unknown_recovery: strList(v.unknown_recovery),
     classification: strOr(v.classification, "").trim() || "SIMULATED",
+    cost: normVariantCost(v.cost),
   };
 }
 function normRecoveryIntervention(iv){
@@ -544,6 +581,7 @@ function normCrewVariant(v){
     asset_hours_delta: Math.max(0, numOr(v.asset_hours_delta, 0)),
     critical_asset_hours_delta: Math.max(0, numOr(v.critical_asset_hours_delta, 0)),
     classification: strOr(v.classification, "").trim() || "SIMULATED",
+    cost: normVariantCost(v.cost),
   };
 }
 function normCrewIntervention(iv){
@@ -2516,6 +2554,22 @@ const fmtHours = (n) => {
   const v = Math.max(0, numOr(n, 0));
   return (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)) + "h";
 };
+function fmtMoney(n){
+  const v = Math.max(0, numOr(n, 0));
+  return v.toFixed(2);
+}
+function fmtCostBrief(cost){
+  if (!cost) return "-";
+  if (!cost.currencies.length)
+    return cost.affected_count > 0 ? "UNKNOWN" : "0.00";
+  const parts = cost.currencies.map((cur) => {
+    const b = cost.by_currency[cur];
+    return b ? cur + " " + fmtMoney(b.downtime_cost) : cur;
+  });
+  if (cost.unknown_assets.length) parts.push("UNKNOWN " + cost.unknown_assets.length);
+  if (cost.mixed_currencies) parts.push("MIXED CURRENCIES");
+  return parts.join(" / ");
+}
 function recoveryTable(rec){
   const tb = el("tbody");
   for (const iv of rec.interventions){
@@ -2530,6 +2584,7 @@ function recoveryTable(rec){
       el("td", { text: res ? fmtDurMin(res.downtime_minutes) : "-" }),
       el("td", { class: res && res.critical_downtime_minutes ? "crit-cell" : "",
         text: res ? fmtDurMin(res.critical_downtime_minutes) : "-" }),
+      el("td", { text: res ? fmtCostBrief(res.cost) : "-" }),
       el("td", { class: "reduction" + (iv.downtime_reduction_minutes > 0 ? " positive" : ""),
         text: fmtSavedDur(iv.downtime_reduction_minutes) }),
       el("td", { class: "reduction" + (iv.critical_downtime_reduction_minutes > 0 ? " positive" : ""),
@@ -2537,9 +2592,48 @@ function recoveryTable(rec){
   }
   return el("div", { class: "recovery-wrap" },
     el("table", { class: "recovery-table" },
-      el("thead", {}, el("tr", {}, ...["INTERVENTION", "DOWNTIME", "CRITICAL DOWNTIME", "SAVED", "CRITICAL SAVED"]
+      el("thead", {}, el("tr", {}, ...["INTERVENTION", "DOWNTIME", "CRITICAL DOWNTIME", "COST", "SAVED", "CRITICAL SAVED"]
         .map((h) => el("th", {}, h)))),
       tb));
+}
+function costBlock(cost, title){
+  if (!cost) return null;
+  const box = el("div", { class: "cost-block" },
+    el("div", { class: "cost-head" },
+      el("span", { class: "meta-lbl", text: title || "DOWNTIME COST" }),
+      classBadge(cost.classification || "SIMULATED")),
+    el("div", { class: "cost-note", text: cost.label || "SIMULATED model arithmetic, not probability." }),
+    el("div", { class: "cost-note", text: "NO CURRENCY CONVERSION // feeds/costs.csv // SIMULATED ARITHMETIC, NOT PROBABILITY" }));
+  const currencies = cost.currencies.filter((cur) => cost.by_currency[cur]);
+  if (currencies.length){
+    const rows = el("div", { class: "cost-currencies" });
+    for (const cur of currencies){
+      const b = cost.by_currency[cur];
+      rows.append(el("div", { class: "cost-cur" },
+        el("span", { class: "cost-cur-code", text: cur }),
+        el("span", { class: "inc-stat", text: "DOWNTIME COST " + fmtMoney(b.downtime_cost) }),
+        el("span", { class: "inc-stat" + (b.critical_downtime_cost ? " crit" : ""),
+          text: "CRITICAL COST " + fmtMoney(b.critical_downtime_cost) }),
+        el("span", { class: "inc-stat", text: "PRICED ASSETS " + b.known_assets.length })));
+    }
+    box.append(rows);
+  } else if (cost.affected_count > 0){
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO KNOWN COST ROWS" }));
+  } else {
+    box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO AFFECTED ASSETS // COST 0.00" }));
+  }
+  if (cost.mixed_currencies)
+    box.append(el("div", { class: "cost-mixed", text: "MIXED CURRENCIES // SUBTOTALS PER CURRENCY // NO CONVERSION" }));
+  if (cost.unknown_assets.length)
+    box.append(el("div", { class: "cost-unknown" },
+      el("span", { class: "meta-lbl", text: "UNKNOWN COST ASSETS" }),
+      el("span", { class: "inc-stat crit", text: String(cost.unknown_assets.length) }),
+      ...cost.unknown_assets.map((id) => assetChip(id))));
+  else
+    box.append(el("div", { class: "cost-unknown", text: "ALL AFFECTED ASSETS HAVE COST ROWS" }));
+  const assump = assumptionBlock(cost.assumptions, true);
+  if (assump) box.append(assump);
+  return box;
 }
 function recoveryBlock(sc){
   const rec = sc.recovery;
@@ -2582,6 +2676,8 @@ function recoveryBlock(sc){
         el("span", { class: "meta-lbl", text: "TIMELINE" }), tl));
     }
   }
+  const cb = costBlock(b ? b.cost : null, "DOWNTIME COST");
+  if (cb) box.append(cb);
   if (rec.interventions.length) box.append(recoveryTable(rec));
   else box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO RECOVERY INTERVENTIONS DEFINED" }));
   const crew = crewScheduleBlock(sc.recovery);
@@ -2615,7 +2711,8 @@ function crewScheduleBlock(rec){
     el("span", { class: "inc-stat" + (b.critical_downtime_delta_minutes > 0 ? " crit" : ""),
       text: "DELAY VS UNLIMITED +" + fmtDurMin(b.critical_downtime_delta_minutes) }),
     el("span", { class: "inc-stat" + (b.downtime_delta_minutes > 0 ? " crit" : ""),
-      text: "DOWNTIME DELTA +" + fmtDurMin(b.downtime_delta_minutes) })));
+      text: "DOWNTIME DELTA +" + fmtDurMin(b.downtime_delta_minutes) }),
+    b.cost ? el("span", { class: "inc-stat", text: "SCHEDULED COST " + fmtCostBrief(b.cost) }) : null));
   const tasks = b.assets.filter((row) => row.direct_failed);
   if (!tasks.length){
     box.append(el("div", { class: "hint", style: "margin-top:6px", text: "NO DIRECT FAILURES TO SCHEDULE" }));
@@ -2647,7 +2744,8 @@ function crewScheduleBlock(rec){
         el("span", { class: "inc-stat",
           text: "CRITICAL DOWNTIME " + fmtDurMin(r.critical_downtime_minutes) }),
         el("span", { class: "inc-stat" + (r.critical_downtime_delta_minutes > 0 ? " crit" : ""),
-          text: "DELAY VS UNLIMITED +" + fmtDurMin(r.critical_downtime_delta_minutes) })));
+          text: "DELAY VS UNLIMITED +" + fmtDurMin(r.critical_downtime_delta_minutes) }),
+        r.cost ? el("span", { class: "inc-stat", text: "COST " + fmtCostBrief(r.cost) }) : null));
     }
     box.append(ivs);
   }

@@ -1,0 +1,13 @@
+asset_id,cost_per_hour,currency,source
+acme-isp,1500.00,USD,seed
+build-01,250.00,USD,seed
+cloud-backup,120.00,USD,seed
+edge-gw-01,800.00,USD,seed
+forgejo,300.00,USD,seed
+internal-app,450.00,USD,seed
+internal-db,900.00,USD,seed
+isp-upstream,1200.00,USD,seed
+mail-relay,200.00,USD,seed
+office-fiber,2000.00,USD,seed
+office-power,1000.00,USD,seed
+vpn-hub,600.00,USD,seed

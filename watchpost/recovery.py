@@ -17,6 +17,17 @@ inventory rule ``^[a-z0-9][a-z0-9_.-]{0,63}$`` and must exist in the inventory
 when one is supplied. ``restore_min`` is an integer 1..43200. ``reason`` is
 plain text up to 200 characters. ``source`` is up to 64 characters and
 defaults to ``manual`` when blank. Duplicate asset ids are rejected.
+
+Optional ``feeds/costs.csv`` header (exact order)::
+
+    asset_id,cost_per_hour,currency,source
+
+The same blank, comment, header, duplicate and unknown-asset rules apply.
+``cost_per_hour`` is a decimal 0..1000000 with at most two decimal places.
+``currency`` is three uppercase ASCII letters. ``source`` is up to 64
+characters and defaults to ``manual`` when blank. Downtime cost is SIMULATED
+model arithmetic, not probability. Missing cost rows stay unknown and no
+currency conversion is applied.
 """
 
 from __future__ import annotations
@@ -26,6 +37,7 @@ import io
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from .whatif import (
@@ -37,20 +49,26 @@ from .whatif import (
 )
 
 RECOVERY_HEADER = ("asset_id", "restore_min", "reason", "source")
+COSTS_HEADER = ("asset_id", "cost_per_hour", "currency", "source")
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _INT_RE = re.compile(r"^[0-9]+$")
+_COST_RE = re.compile(r"^[0-9]{1,7}(?:\.[0-9]{1,2})?$")
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 MIN_RESTORE_MIN = 1
 MAX_RESTORE_MIN = 43200
 MIN_HORIZON_MIN = 15
 MAX_HORIZON_MIN = 43200
+MIN_COST_PER_HOUR = Decimal("0")
+MAX_COST_PER_HOUR = Decimal("1000000")
 
 MAX_REASON = 200
 MAX_SOURCE = 64
 
 DEFAULT_SOURCE = "manual"
 DEFAULT_HORIZON_MIN = DEFAULT_DURATION_MIN
+COST_CLASSIFICATION_LABEL = "SIMULATED model arithmetic, not probability."
 
 ASSUMPTIONS = (
     "Failures start at minute 0.",
@@ -79,6 +97,14 @@ CREW_PLAN_ASSUMPTIONS = tuple(
     if item != "No repair sequencing or probability is modeled."
 ) + CREW_ASSUMPTIONS
 
+COST_ASSUMPTIONS = (
+    "Downtime cost is SIMULATED model arithmetic, not probability.",
+    "Hourly costs from feeds/costs.csv are operator estimates.",
+    "Downtime cost = asset downtime minutes / 60 * cost_per_hour; no cost model is validated.",
+    "No currency conversion is applied; subtotals are reported per currency.",
+    "Missing cost rows stay unknown and contribute nothing to cost subtotals.",
+)
+
 
 class RecoveryError(ValueError):
     """Raised when recovery data or a recovery-plan argument is invalid."""
@@ -89,6 +115,14 @@ class RestoreTime:
     asset_id: str
     restore_min: int
     reason: str = ""
+    source: str = DEFAULT_SOURCE
+
+
+@dataclass(frozen=True)
+class CostRate:
+    asset_id: str
+    cost_per_hour: Decimal
+    currency: str
     source: str = DEFAULT_SOURCE
 
 
@@ -175,6 +209,70 @@ def parse_recovery_csv(
     return _parse_recovery(text, filename)
 
 
+def _parse_costs(
+    text: str, filename: str, asset_ids=None
+) -> dict[str, CostRate]:
+    if not isinstance(text, str):
+        raise RecoveryError(f"{filename}: expected CSV text")
+    records = _iter_csv_records(text, filename)
+    header = next(records, None)
+    if header is None:
+        return {}
+    header_line, header_row = header
+    if tuple(cell.strip() for cell in header_row) != COSTS_HEADER:
+        expected = ",".join(COSTS_HEADER)
+        raise _err(
+            filename,
+            header_line,
+            f"invalid costs header; expected {expected}",
+        )
+    known = None if asset_ids is None else set(asset_ids)
+    parsed: dict[str, CostRate] = {}
+    for lineno, row in records:
+        err = lambda message, _f=filename, _l=lineno: _err(_f, _l, message)
+        if len(row) != len(COSTS_HEADER):
+            raise err(f"expected {len(COSTS_HEADER)} columns, got {len(row)}")
+        asset_id, cost_text, currency, source = (cell.strip() for cell in row)
+        if not ID_RE.fullmatch(asset_id):
+            raise err("invalid asset id")
+        if asset_id in parsed:
+            raise err(f"duplicate asset id: {asset_id}")
+        if known is not None and asset_id not in known:
+            raise err(f"unknown asset id: {asset_id}")
+        if not _COST_RE.fullmatch(cost_text):
+            raise err(
+                "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+            )
+        try:
+            value = Decimal(cost_text)
+        except InvalidOperation:
+            raise err(
+                "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+            ) from None
+        if not MIN_COST_PER_HOUR <= value <= MAX_COST_PER_HOUR:
+            raise err(
+                "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+            )
+        if not _CURRENCY_RE.fullmatch(currency):
+            raise err("currency must be 3 uppercase letters")
+        if len(source) > MAX_SOURCE:
+            raise err(f"source exceeds {MAX_SOURCE} characters")
+        parsed[asset_id] = CostRate(
+            asset_id=asset_id,
+            cost_per_hour=value,
+            currency=currency,
+            source=source or DEFAULT_SOURCE,
+        )
+    return {asset_id: parsed[asset_id] for asset_id in sorted(parsed)}
+
+
+def parse_costs_csv(
+    text: str, filename: str = "costs.csv"
+) -> dict[str, CostRate]:
+    """Parse hourly cost rows from CSV text, raising RecoveryError."""
+    return _parse_costs(text, filename)
+
+
 def _read_text(path: Path, display: str):
     try:
         with open(path, "r", encoding="utf-8-sig") as handle:
@@ -207,6 +305,16 @@ def load_recovery(root, inventory=None) -> dict[str, RestoreTime]:
         return {}
     asset_ids = _inventory_asset_ids(inventory)
     return _parse_recovery(text, display, asset_ids=asset_ids)
+
+
+def load_costs(root, inventory=None) -> dict[str, CostRate]:
+    """Read ``root/feeds/costs.csv``. A missing file yields an empty mapping."""
+    display = "feeds/costs.csv"
+    text = _read_text(Path(root) / display, display)
+    if text is None:
+        return {}
+    asset_ids = _inventory_asset_ids(inventory)
+    return _parse_costs(text, display, asset_ids=asset_ids)
 
 
 def _validate_horizon(value, label: str) -> int:
@@ -244,8 +352,147 @@ def _restore_min_for(recovery_times, asset_id: str):
     return restore_min
 
 
+def _coerce_cost_value(value) -> Decimal:
+    if isinstance(value, bool) or value is None:
+        raise RecoveryError("cost_per_hour must be a decimal 0..1000000")
+    if isinstance(value, Decimal):
+        result = value
+    elif isinstance(value, int):
+        result = Decimal(value)
+    elif isinstance(value, str):
+        if not _COST_RE.fullmatch(value.strip()):
+            raise RecoveryError(
+                "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+            )
+        try:
+            result = Decimal(value.strip())
+        except InvalidOperation:
+            raise RecoveryError(
+                "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+            ) from None
+    elif isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise RecoveryError("cost_per_hour must be a decimal 0..1000000")
+        result = Decimal(str(value))
+    else:
+        raise RecoveryError("cost_per_hour must be a decimal 0..1000000")
+    if not result.is_finite():
+        raise RecoveryError("cost_per_hour must be a decimal 0..1000000")
+    if result < MIN_COST_PER_HOUR or result > MAX_COST_PER_HOUR:
+        raise RecoveryError("cost_per_hour must be a decimal 0..1000000")
+    if result.as_tuple().exponent < -2:
+        raise RecoveryError(
+            "cost_per_hour must be a decimal 0..1000000 with at most 2 decimal places"
+        )
+    return result
+
+
+def _validate_cost_entry(asset_id: str, entry) -> tuple[Decimal, str]:
+    if not isinstance(entry, CostRate):
+        raise RecoveryError(f"costs[{asset_id}]: expected CostRate")
+    if entry.asset_id != asset_id:
+        raise RecoveryError(f"costs[{asset_id}]: asset_id mismatch")
+    if not ID_RE.fullmatch(asset_id):
+        raise RecoveryError(f"costs[{asset_id}]: invalid asset id")
+    rate = _coerce_cost_value(entry.cost_per_hour)
+    currency = entry.currency
+    if not isinstance(currency, str) or not _CURRENCY_RE.fullmatch(currency):
+        raise RecoveryError(f"costs[{asset_id}]: currency must be 3 uppercase letters")
+    source = entry.source
+    if not isinstance(source, str) or len(source) > MAX_SOURCE:
+        raise RecoveryError(f"costs[{asset_id}]: source exceeds {MAX_SOURCE} characters")
+    return rate, currency
+
+
+def _validate_costs(inventory, costs):
+    if costs is None:
+        return None
+    if not isinstance(costs, Mapping):
+        raise RecoveryError("costs: must be a mapping")
+    assets = getattr(inventory, "assets", None)
+    known = None if assets is None else set(assets)
+    validated: dict[str, CostRate] = {}
+    for asset_id in sorted(costs):
+        if not isinstance(asset_id, str) or not ID_RE.fullmatch(asset_id):
+            raise RecoveryError(f"costs[{asset_id}]: invalid asset id")
+        entry = costs[asset_id]
+        _validate_cost_entry(asset_id, entry)
+        if known is not None and asset_id not in known:
+            raise RecoveryError(f"costs[{asset_id}]: unknown asset id")
+        validated[asset_id] = entry
+    return validated
+
+
+def _cost_money(value: Decimal) -> float:
+    return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _cost_report(rows: list[dict], costs: Mapping[str, CostRate]) -> dict:
+    unknown_assets: list[str] = []
+    unknown_critical_assets: list[str] = []
+    buckets: dict[str, dict] = {}
+    for row in rows:
+        asset_id = row["asset_id"]
+        if asset_id not in costs:
+            unknown_assets.append(asset_id)
+            if row["critical"]:
+                unknown_critical_assets.append(asset_id)
+            continue
+        rate, currency = _validate_cost_entry(asset_id, costs[asset_id])
+        bucket = buckets.setdefault(
+            currency,
+            {
+                "downtime_cost": Decimal("0"),
+                "critical_downtime_cost": Decimal("0"),
+                "downtime_minutes": 0,
+                "critical_downtime_minutes": 0,
+                "known_assets": [],
+            },
+        )
+        downtime = row["downtime_min"]
+        amount = Decimal(downtime) * rate / Decimal(60)
+        bucket["downtime_minutes"] += downtime
+        bucket["downtime_cost"] += amount
+        bucket["known_assets"].append(asset_id)
+        if row["critical"]:
+            bucket["critical_downtime_minutes"] += downtime
+            bucket["critical_downtime_cost"] += amount
+    currencies = sorted(buckets)
+    by_currency = {}
+    for currency in currencies:
+        bucket = buckets[currency]
+        by_currency[currency] = {
+            "downtime_cost": _cost_money(bucket["downtime_cost"]),
+            "critical_downtime_cost": _cost_money(
+                bucket["critical_downtime_cost"]
+            ),
+            "asset_hours": round(bucket["downtime_minutes"] / 60, 2),
+            "critical_asset_hours": round(
+                bucket["critical_downtime_minutes"] / 60, 2
+            ),
+            "downtime_minutes": bucket["downtime_minutes"],
+            "critical_downtime_minutes": bucket["critical_downtime_minutes"],
+            "known_assets": sorted(bucket["known_assets"]),
+        }
+    return {
+        "classification": "SIMULATED",
+        "label": COST_CLASSIFICATION_LABEL,
+        "affected_count": len(rows),
+        "currencies": currencies,
+        "by_currency": by_currency,
+        "mixed_currencies": len(currencies) > 1,
+        "unknown_assets": sorted(unknown_assets),
+        "unknown_critical_assets": sorted(unknown_critical_assets),
+        "assumptions": list(COST_ASSUMPTIONS),
+    }
+
+
 def _build_variant(
-    inventory, sim: dict, horizon: int, direct_values: dict[str, int | None]
+    inventory,
+    sim: dict,
+    horizon: int,
+    direct_values: dict[str, int | None],
+    costs=None,
 ) -> dict:
     affected = sorted(sim["affected"])
     failed = sorted(sim["failed"])
@@ -369,7 +616,7 @@ def _build_variant(
         row["asset_id"] for row in rows if row["status"] == "unknown"
     )
 
-    return {
+    variant = {
         "affected": affected,
         "failed": failed,
         "assets": rows,
@@ -384,15 +631,20 @@ def _build_variant(
         "unknown_recovery": unknown_recovery,
         "classification": "SIMULATED",
     }
+    if costs is not None:
+        variant["cost"] = _cost_report(rows, costs)
+    return variant
 
 
-def _variant(inventory, sim: dict, recovery_times, horizon: int) -> dict:
+def _variant(inventory, sim: dict, recovery_times, horizon: int, costs=None) -> dict:
     failed = sorted(sim["failed"])
     direct_values = {
         asset_id: _restore_min_for(recovery_times, asset_id)
         for asset_id in failed
     }
-    return _build_variant(inventory, sim, horizon, direct_values)
+    return _build_variant(
+        inventory, sim, horizon, direct_values, costs=costs
+    )
 
 
 def _scheduled_variant(
@@ -402,6 +654,7 @@ def _scheduled_variant(
     horizon: int,
     crews: int,
     plain: dict,
+    costs=None,
 ) -> dict:
     failed = sorted(sim["failed"])
     priority = sorted(
@@ -430,7 +683,9 @@ def _scheduled_variant(
         )
         for asset_id in failed
     }
-    variant = _build_variant(inventory, sim, horizon, direct_values)
+    variant = _build_variant(
+        inventory, sim, horizon, direct_values, costs=costs
+    )
     for row in variant["assets"]:
         asset_id = row["asset_id"]
         assignment = assignments.get(asset_id)
@@ -475,7 +730,12 @@ def _scheduled_variant(
     return variant
 
 def recovery_plan(
-    inventory, scenario: dict, recovery_times, horizon_min=None, crews=None
+    inventory,
+    scenario: dict,
+    recovery_times,
+    horizon_min=None,
+    crews=None,
+    costs=None,
 ) -> dict:
     """Build a time-dependent recovery plan for a scenario.
 
@@ -508,6 +768,8 @@ def recovery_plan(
     else:
         raise RecoveryError("recovery_times: must be a mapping")
 
+    cost_map = _validate_costs(inventory, costs)
+
     scenario_crews = None
     if "crews" in scenario:
         scenario_crews = validate_crews(scenario["crews"], "crews")
@@ -519,11 +781,19 @@ def recovery_plan(
         crew_count = None
 
     baseline_sim = simulate(inventory, failures)
-    baseline = _variant(inventory, baseline_sim, times, horizon)
+    baseline = _variant(
+        inventory, baseline_sim, times, horizon, costs=cost_map
+    )
     crew_baseline = None
     if crew_count is not None:
         crew_baseline = _scheduled_variant(
-            inventory, baseline_sim, times, horizon, crew_count, baseline
+            inventory,
+            baseline_sim,
+            times,
+            horizon,
+            crew_count,
+            baseline,
+            costs=cost_map,
         )
     rows: list[dict] = []
     crew_interventions: list[dict] = []
@@ -544,7 +814,9 @@ def recovery_plan(
             simulated = simulate(inventory, failures, prevent=assets)
         else:
             raise RecoveryError(f"intervention {item_id}: invalid type")
-        result = _variant(inventory, simulated, times, horizon)
+        result = _variant(
+            inventory, simulated, times, horizon, costs=cost_map
+        )
         rows.append(
             {
                 "id": item_id,
@@ -573,6 +845,7 @@ def recovery_plan(
                         horizon,
                         crew_count,
                         result,
+                        costs=cost_map,
                     ),
                 }
             )
@@ -588,6 +861,11 @@ def recovery_plan(
             best_key = key
             best_id = row["id"]
 
+    plan_assumptions = list(
+        ASSUMPTIONS if crew_count is None else CREW_PLAN_ASSUMPTIONS
+    )
+    if cost_map is not None:
+        plan_assumptions.extend(COST_ASSUMPTIONS)
     plan = {
         "scenario_id": scenario_id,
         "horizon_min": horizon,
@@ -595,7 +873,7 @@ def recovery_plan(
         "interventions": rows,
         "best_downtime_intervention": best_id,
         "classification": "SIMULATED",
-        "assumptions": list(ASSUMPTIONS),
+        "assumptions": plan_assumptions,
     }
     if crew_count is not None:
         plan["crew_schedule"] = {
@@ -606,22 +884,29 @@ def recovery_plan(
             "classification": "SIMULATED",
             "assumptions": list(CREW_ASSUMPTIONS),
         }
-        plan["assumptions"] = list(CREW_PLAN_ASSUMPTIONS)
     return plan
 
 
 __all__ = [
     "ASSUMPTIONS",
+    "COSTS_HEADER",
+    "COST_ASSUMPTIONS",
+    "COST_CLASSIFICATION_LABEL",
     "CREW_ASSUMPTIONS",
     "CREW_PLAN_ASSUMPTIONS",
     "CREW_PRIORITY_RULE",
+    "CostRate",
     "DEFAULT_CREWS",
     "DEFAULT_HORIZON_MIN",
+    "MAX_COST_PER_HOUR",
     "MAX_CREWS",
+    "MIN_COST_PER_HOUR",
     "MIN_CREWS",
     "RecoveryError",
     "RestoreTime",
+    "load_costs",
     "load_recovery",
+    "parse_costs_csv",
     "parse_recovery_csv",
     "recovery_plan",
     "validate_crews",

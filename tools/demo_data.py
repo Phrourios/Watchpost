@@ -150,6 +150,21 @@ office-power,480,Facilities power feed repair,seed
 vpn-hub,120,Reinstall or fail over VPN hub,seed
 """
 
+SEED_COSTS = """asset_id,cost_per_hour,currency,source
+acme-isp,1500.00,USD,seed
+build-01,250.00,USD,seed
+cloud-backup,120.00,USD,seed
+edge-gw-01,800.00,USD,seed
+forgejo,300.00,USD,seed
+internal-app,450.00,USD,seed
+internal-db,900.00,USD,seed
+isp-upstream,1200.00,USD,seed
+mail-relay,200.00,USD,seed
+office-fiber,2000.00,USD,seed
+office-power,1000.00,USD,seed
+vpn-hub,600.00,USD,seed
+"""
+
 SEED_SCENARIOS = {
     'fiber-cut.json': """{
   "id": "fiber-cut",
@@ -599,7 +614,8 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     for name, text in (("feeds.txt", SEED_FEEDS), ("checks.txt", SEED_CHECKS),
                        ("actors.tsv", SEED_ACTORS), ("locations.tsv", SEED_LOCATIONS),
                        ("assets.csv", SEED_ASSETS), ("dependencies.csv", SEED_DEPENDENCIES),
-                       ("access.csv", SEED_ACCESS), ("recovery.csv", SEED_RECOVERY)):
+                       ("access.csv", SEED_ACCESS), ("recovery.csv", SEED_RECOVERY),
+                       ("costs.csv", SEED_COSTS)):
         path = feeds_dir / name
         if not path.exists():
             write_text_atomic(path, text)
