@@ -130,7 +130,7 @@ Screenshots use the offline demo data from `tools/demo_data.py`.
 
 ## Status
 
-Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting, calibration bins and the spread calibration report, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor and CVE and asset enrichment. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 
