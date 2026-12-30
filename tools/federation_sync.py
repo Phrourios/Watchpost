@@ -3,7 +3,8 @@
 
 Push exports a signed bundle from stored events and posts it to a peer inbox.
 Pull fetches a peer bundle, verifies it with the key ring and imports into the
-quarantine inbox. Status reports the registry state without secrets.
+quarantine inbox. Status reports the registry state without secrets. Signed
+schedules validate and run ordered push and pull jobs.
 """
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from watchpost import transport  # noqa: E402
+from watchpost import federation_schedule, transport  # noqa: E402
 from watchpost.federation import FederationError  # noqa: E402
 from watchpost.federation_keys import KeyRingError  # noqa: E402
+from watchpost.federation_schedule import ScheduleError  # noqa: E402
 
 
 def _cmd_push(args) -> int:
@@ -87,6 +89,88 @@ def _cmd_status(args) -> int:
     return 0
 
 
+def _cmd_schedule_sign(args) -> int:
+    result = federation_schedule.sign_schedule_file(args.root, args.file)
+    print(
+        f"federation-sync: signed schedule with {result['count']} jobs "
+        f"as {result['key_id']} checksum={result['checksum']}"
+    )
+    return 0
+
+
+def _cmd_schedule_validate(args) -> int:
+    validated = federation_schedule.load_schedule(args.root)
+    summary = {
+        "format": validated["format"],
+        "generated_at": validated["generated_at"],
+        "count": validated["count"],
+        "checksum": validated["checksum"],
+        "authenticated": True,
+        "key_id": validated["auth"]["key_id"],
+        "jobs": [
+            {
+                "id": job["id"],
+                "action": job["action"],
+                "peer": job["peer"],
+            }
+            for job in validated["jobs"]
+        ],
+    }
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0
+    print(f"format: {summary['format']}")
+    print(f"generated_at: {summary['generated_at']}")
+    print(f"count: {summary['count']}")
+    print(f"checksum: {summary['checksum']}")
+    print(f"authenticated: {'true' if summary['authenticated'] else 'false'}")
+    print(f"key_id: {summary['key_id']}")
+    for job in summary["jobs"]:
+        print(
+            f"job {job['id']}: action={job['action']} peer={job['peer']}"
+        )
+    return 0
+
+
+def _print_run_result(result) -> None:
+    if result.get("dry_run"):
+        print(
+            f"federation-sync: job {result['id']}: {result['action']} "
+            f"{result['peer']} (dry-run)"
+        )
+        return
+    if result["action"] == "push":
+        response = result["response"]
+        extras = []
+        for key in ("added", "updated", "inbox_total"):
+            if key in response:
+                extras.append(f"{key}={response[key]}")
+        suffix = f" ({' '.join(extras)})" if extras else ""
+        print(
+            f"federation-sync: job {result['id']}: pushed {result['count']} "
+            f"records to {result['peer']} as {result['key_id']} "
+            f"(status={result['status']}){suffix}"
+        )
+    else:
+        print(
+            f"federation-sync: job {result['id']}: pulled {result['count']} "
+            f"records from {result['peer']} (added={result['added']} "
+            f"updated={result['updated']} inbox={result['inbox_total']})"
+        )
+
+
+def _cmd_schedule_run(args) -> int:
+    summary = federation_schedule.run_schedule(
+        args.root, dry_run=args.dry_run, on_result=_print_run_result
+    )
+    label = "dry-run" if args.dry_run else "complete"
+    print(
+        f"federation-sync: schedule {label}: jobs={summary['count']} "
+        f"key_id={summary['key_id']}"
+    )
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="federation-sync",
@@ -144,6 +228,32 @@ def _build_parser() -> argparse.ArgumentParser:
     status.add_argument("--root", default=".", help="Watchpost root directory")
     status.add_argument("--json", action="store_true", help="Print JSON status")
     status.set_defaults(handler=_cmd_status)
+
+    sign = sub.add_parser(
+        "schedule-sign",
+        help="Validate a schedule draft and sign config/federation/schedule.json.",
+    )
+    sign.add_argument("--root", default=".", help="Watchpost root directory")
+    sign.add_argument("--file", required=True, help="Unsigned schedule draft JSON path")
+    sign.set_defaults(handler=_cmd_schedule_sign)
+
+    validate = sub.add_parser(
+        "schedule-validate", help="Validate and verify the signed schedule file."
+    )
+    validate.add_argument("--root", default=".", help="Watchpost root directory")
+    validate.add_argument("--json", action="store_true", help="Print JSON summary")
+    validate.set_defaults(handler=_cmd_schedule_validate)
+
+    run = sub.add_parser(
+        "schedule-run", help="Validate and run signed schedule jobs in order."
+    )
+    run.add_argument("--root", default=".", help="Watchpost root directory")
+    run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate the schedule and list jobs without network requests",
+    )
+    run.set_defaults(handler=_cmd_schedule_run)
     return parser
 
 
@@ -152,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (transport.TransportError, KeyRingError, FederationError) as exc:
+    except (transport.TransportError, KeyRingError, FederationError, ScheduleError) as exc:
         print(f"federation-sync: error: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
