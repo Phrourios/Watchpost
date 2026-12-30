@@ -334,9 +334,7 @@ def _calibration(comparisons: list[dict], min_sample: int,
     }
 
 
-def run_backtest(root, as_of=None, min_sample: int = 20,
-                 min_bin_sample: int = 20) -> dict:
-    """Replay stored predictions and outcomes as of a cutoff without look-ahead."""
+def _validate_inputs(as_of, min_sample, min_bin_sample):
     _validate_sample(min_sample, "min_sample")
     _validate_sample(min_bin_sample, "min_bin_sample")
     as_of_dt = None
@@ -344,10 +342,11 @@ def run_backtest(root, as_of=None, min_sample: int = 20,
     if as_of is not None:
         as_of_dt = _parse_iso(as_of, "as_of")
         as_of_text = _utc_z(as_of_dt)
+    return as_of_dt, as_of_text
 
-    predictions = load_predictions(root)
-    outcomes = load_outcomes(root)
 
+def _replay_records(predictions, outcomes, as_of_dt, as_of_text,
+                    min_sample, min_bin_sample):
     prediction_stamps: dict[str, datetime] = {}
     kept_predictions: list[dict] = []
     for prediction in predictions:
@@ -489,6 +488,44 @@ def run_backtest(root, as_of=None, min_sample: int = 20,
         "corrections": corrections,
         "calibration": calibration,
     }
+
+
+def run_backtest(root, as_of=None, min_sample: int = 20,
+                 min_bin_sample: int = 20) -> dict:
+    """Replay stored predictions and outcomes as of a cutoff without look-ahead."""
+    as_of_dt, as_of_text = _validate_inputs(as_of, min_sample, min_bin_sample)
+    predictions = load_predictions(root)
+    outcomes = load_outcomes(root)
+    return _replay_records(
+        predictions,
+        outcomes,
+        as_of_dt,
+        as_of_text,
+        min_sample,
+        min_bin_sample,
+    )
+
+
+def replay_backtest(predictions, outcomes, as_of=None, min_sample: int = 20,
+                    min_bin_sample: int = 20) -> dict:
+    """Run the backtest rules over already-loaded prediction and outcome records."""
+    if not isinstance(predictions, list) or not all(
+        isinstance(row, Mapping) for row in predictions
+    ):
+        raise BacktestError("predictions: must be a list of objects")
+    if not isinstance(outcomes, list) or not all(
+        isinstance(row, Mapping) for row in outcomes
+    ):
+        raise BacktestError("outcomes: must be a list of objects")
+    as_of_dt, as_of_text = _validate_inputs(as_of, min_sample, min_bin_sample)
+    return _replay_records(
+        predictions,
+        outcomes,
+        as_of_dt,
+        as_of_text,
+        min_sample,
+        min_bin_sample,
+    )
 
 
 # --- result validation for saving -----------------------------------------
@@ -678,5 +715,6 @@ __all__ = [
     "FORMAT",
     "CAVEAT",
     "run_backtest",
+    "replay_backtest",
     "save_backtest",
 ]

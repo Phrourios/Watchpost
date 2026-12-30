@@ -44,10 +44,10 @@ reproduce a build byte for byte. Real runs replace the example feed URLs in
 |---|---|
 | `board.py` | aggregator: reads raw JSONL and health lines, writes `data/events.jsonl`, `data/board.json`, `data/wall.json` and the generated pages |
 | `server.py` | loopback static server with basic auth, kiosk token, strict headers and the read-only query API (`docs/QUERY-API.md`) |
-| `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, federation, federation keys, transport, rendering and HTTP modules |
+| `watchpost/` | config, schema, normalization, store, aggregation, inventory, correlation, consequence, incidents, attack paths, What-If, recovery, memory, backtest, calibrate, federation, federation keys, transport, rendering and HTTP modules |
 | `feeds/` | your config: `feeds.txt`, `checks.txt`, `actors.tsv`, optional `locations.tsv`, `assets.csv`, `dependencies.csv`, `access.csv`, `recovery.csv`, `exposure.json`, and `scenarios/*.json`, `engagements/*.json` |
 | `bin/watchpost` | thin CLI for board queries: `query`, `asset`, `hits`, local board or remote API (`docs/QUERY-API.md`) |
-| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py`, `verify.py`, `enrich.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
+| `tools/` | `demo_data.py`, `import_inventory.py`, `whatif.py`, `memory.py`, `backtest.py`, `calibrate.py`, `federation.py`, `federation_sync.py`, `notify.py`, `engagement.py`, `exposure.py`, `verify.py`, `enrich.py` and the three keyless collectors: `collect_rss.py`, `collect_kev.py`, `collect_checks.py` |
 | `web/` | `shell.html` (source), `app.css`, `app.js`; `index.html` and `wall.html` are generated and ignored |
 | `data/` | runtime store and payloads, ignored by git |
 | `tests/` | offline test suite (`python3 -m unittest discover -s tests -v`) |
@@ -238,6 +238,19 @@ python3 tools/backtest.py run --root . --min-sample 20 --min-bin-sample 20 --sav
 `backtest`, `backtest_summary` and `calibration` to `board.json`. See
 `docs/BACKTEST.md`.
 
+Report observed spread match counts and modeled-hour coverage with the
+read-only spread calibration report:
+
+```bash
+python3 tools/calibrate.py run --root .
+python3 tools/calibrate.py run --root . --json
+python3 tools/calibrate.py run --root . --min-sample 20
+```
+
+The report stays `insufficient_data` below `--min-sample`, keeps spread rows
+out of the numeric-confidence bins and makes no probability or accuracy claim.
+See `docs/BACKTEST.md`.
+
 The peer key registry lives in `config/federation/peers.json`. Manage shared
 keys through `tools/federation.py`, then check the redacted status:
 
@@ -258,6 +271,21 @@ python3 tools/federation_sync.py push --root . --peer lab-b --source kev-main --
 python3 tools/federation_sync.py pull --root . --peer lab-b --timeout 10
 python3 tools/federation_sync.py status --root . --json
 ```
+
+Run ordered push and pull jobs from a signed schedule at
+`config/federation/schedule.json`:
+
+```bash
+python3 tools/federation_sync.py schedule-sign --root . --file schedule.draft.json
+python3 tools/federation_sync.py schedule-validate --root . --json
+python3 tools/federation_sync.py schedule-run --root . --dry-run
+python3 tools/federation_sync.py schedule-run --root .
+```
+
+The schedule is signed and verified with the local peer key in the key ring.
+A tampered or invalid schedule is refused before any request runs. The
+schedule file is mode 600 in a mode 700 `config/federation/` directory. See
+`docs/FEDERATION-SCHEDULE.md` for the schema, draft format and failure rules.
 
 The loopback server accepts `POST /federation/inbox` when a peer token is
 configured. Peer URLs must be HTTPS except loopback hosts. Keep key and token
@@ -383,6 +411,36 @@ docs/NOTIFICATIONS.md). Keep it `chmod 600`; the file is a secret. If the
 board timer above already runs, drop the first `ExecStart` line from the
 notify unit instead of building twice.
 
+Run the signed federation schedule on a timer. The schedule file is
+`config/federation/schedule.json`; show the full path in `--root` so the unit
+finds the same root as the board timer:
+
+```ini
+# ~/.config/systemd/user/watchpost-federation.service
+[Unit]
+Description=Watchpost signed federation schedule
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Work/phrourios/security/Watchpost/tools/federation_sync.py schedule-run --root %h/Work/phrourios/security/Watchpost
+
+# ~/.config/systemd/user/watchpost-federation.timer
+[Unit]
+Description=Run Watchpost federation schedule hourly
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user enable --now watchpost-federation.timer
+```
+
+A failed run stops at the failed job and exits nonzero. The next timer firing
+validates the schedule again and retries from the first job. See
+`docs/FEDERATION-SCHEDULE.md`.
+
 ## Tests
 
 ```bash
@@ -396,6 +454,6 @@ fixtures, and server tests bind loopback ephemeral ports only.
 
 Stage 0 core, Stage 1 asset graph, Stage 2 correlation, Stage 3 consequence
 engine, Stage 4 What-If and recovery planning, Stage 5 Operational Memory with
-historical backtesting and calibration bins, and Stage 6 federation with peer
+historical backtesting, calibration bins and the spread calibration report, and Stage 6 federation with peer
 keys and HTTP transport. Generated files (`data/`, `web/index.html`,
 `web/wall.html`) are ignored by git; never commit them.
