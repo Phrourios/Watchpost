@@ -27,6 +27,23 @@ from watchpost.whatif import (  # noqa: E402
 )
 
 
+def _pace_summary(pace: dict) -> str:
+    parts = []
+    for group in pace["groups"]:
+        timeline = " -> ".join(
+            f"{row['tier']}@{row['provider']}:{row['activated_min']}-{row['ended_min']} {row['end_reason']}"
+            for row in group["timeline"]
+        )
+        failure = group["failure_min"]
+        parts.append(
+            f"{group['group']} consumer={group['consumer']} "
+            f"switchover={group['switchover_min']}m timeline=[{timeline}] "
+            f"down={group['downtime_min']}m gap={group['total_switchover_gap_min']}m "
+            f"failure={failure if failure is not None else 'none'}"
+        )
+    return " | ".join(parts)
+
+
 def _format_text(result: dict) -> str:
     baseline = result["baseline"]
     lines = [
@@ -34,6 +51,8 @@ def _format_text(result: dict) -> str:
         f"critical={baseline['critical_affected']} "
         f"horizon={result['duration_min']}m"
     ]
+    if baseline.get("pace"):
+        lines.append("  pace: " + _pace_summary(baseline["pace"]))
     for row in result["interventions"]:
         reduction = row["reduction"]
         mark = " [best]" if row["best"] else ""
@@ -41,6 +60,8 @@ def _format_text(result: dict) -> str:
             f"  {row['id']} ({row['type']}): reduction "
             f"affected={reduction['affected']} critical={reduction['critical']}{mark}"
         )
+        if row["result"].get("pace"):
+            lines.append(f"    pace: " + _pace_summary(row["result"]["pace"]))
     best = result["best_intervention"]
     lines.append(f"  best: {best if best is not None else 'none'}")
     return "\n".join(lines)
