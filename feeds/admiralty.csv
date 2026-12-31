@@ -1,0 +1,11 @@
+# NATO Admiralty source grades for Watchpost sources.
+# Columns: collector,source,reliability,credibility,note
+# reliability is A-F (A most reliable, F cannot be judged).
+# credibility is 1-6 (1 confirmed, 6 cannot be judged).
+# A source or collector of * is a wildcard. Any unlisted source defaults to F6.
+collector,source,reliability,credibility,note
+kev,kev,B,2,Official CISA KEV catalogue snapshot
+rss,*,C,3,Operator-configured RSS or Atom feed content
+checks,*,B,3,Direct local TCP HTTP or HTTPS probe
+exposure,*,B,3,Observed DNS CT HTTP TLS or ASN snapshot
+verify,*,B,3,Direct local probe of declared targets
