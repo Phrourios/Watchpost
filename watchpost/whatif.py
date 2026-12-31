@@ -14,6 +14,8 @@ import re
 from collections import deque
 from pathlib import Path
 
+from .pace import PACE_ASSUMPTIONS, availability
+
 SCENARIO_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 
 MAX_NAME = 120
@@ -308,7 +310,116 @@ def _filter_ids(values, known: set[str]) -> set[str]:
     return found
 
 
-def simulate(inventory, failures, protect=(), prevent=()) -> dict:
+def _pace_groups(inventory) -> tuple:
+    getter = getattr(inventory, "pace_groups", None)
+    if getter is None:
+        return ()
+    return tuple(getter())
+
+
+def _simulate_pace(
+    inventory,
+    active_failures: list[str],
+    prevented: list[str],
+    protected: list[str],
+    horizon_min: int,
+) -> dict:
+    if (
+        isinstance(horizon_min, bool)
+        or not isinstance(horizon_min, int)
+        or horizon_min < 0
+    ):
+        raise ScenarioError("horizon_min: must be a non-negative integer")
+    direct_down = {asset_id: [(0, None)] for asset_id in active_failures}
+    protected_set = set(protected)
+    active_set = set(active_failures)
+    down, pace_block = availability(
+        inventory,
+        direct_down,
+        protected=protected_set,
+        horizon_min=horizon_min,
+    )
+    affected = sorted(
+        asset_id
+        for asset_id, intervals in down.items()
+        if any(start <= horizon_min for start, _end in intervals)
+    )
+    known = _known_ids(inventory)
+    reverse = _reverse_adjacency(inventory, known)
+    merged: dict[str, dict] = {}
+    via: dict[str, set[str]] = {}
+    for source in active_failures:
+        paths: dict[str, list[str]] = {source: [source]}
+        queue = deque([source])
+        while queue:
+            node = queue.popleft()
+            for nxt in reverse.get(node, ()):
+                if nxt in protected_set:
+                    continue
+                if nxt in paths:
+                    continue
+                paths[nxt] = paths[node] + [nxt]
+                queue.append(nxt)
+        for asset_id, path in paths.items():
+            if asset_id == source or asset_id in active_set or asset_id in protected_set:
+                continue
+            if asset_id not in affected:
+                continue
+            depth = len(path) - 1
+            via.setdefault(asset_id, set()).add(source)
+            existing = merged.get(asset_id)
+            if existing is None or (depth, path) < (
+                existing["depth"],
+                existing["path"],
+            ):
+                asset = inventory.assets[asset_id]
+                merged[asset_id] = {
+                    "asset_id": asset_id,
+                    "depth": depth,
+                    "path": list(path),
+                    "criticality": asset.criticality,
+                }
+    for asset_id in affected:
+        if asset_id in active_set or asset_id in merged:
+            continue
+        asset = inventory.assets[asset_id]
+        merged[asset_id] = {
+            "asset_id": asset_id,
+            "depth": 0,
+            "path": [asset_id],
+            "criticality": asset.criticality,
+        }
+    impacted = []
+    for asset_id, row in merged.items():
+        row["via"] = sorted(via.get(asset_id, ()))
+        impacted.append(row)
+    impacted.sort(key=lambda row: (row["depth"], -row["criticality"], row["asset_id"]))
+    critical_affected = sum(
+        1
+        for asset_id in affected
+        if inventory.assets[asset_id].criticality >= 4
+    )
+    max_depth = max((row["depth"] for row in impacted), default=0)
+    spofs = sorted(set(affected) & _spof_ids(inventory))
+    return {
+        "failed": active_failures,
+        "prevented": prevented,
+        "protected": protected,
+        "impacted": impacted,
+        "affected": affected,
+        "affected_count": len(affected),
+        "impacted_count": len(impacted),
+        "critical_affected": critical_affected,
+        "max_depth": max_depth,
+        "spofs": spofs,
+        "classification": "SIMULATED",
+        "pace": pace_block,
+    }
+
+
+def simulate(
+    inventory, failures, protect=(), prevent=(), horizon_min=None
+) -> dict:
     """Simulate dependency impact of failures with optional interventions."""
     known = _known_ids(inventory)
     failure_set = _filter_ids(failures, known)
@@ -320,6 +431,11 @@ def simulate(inventory, failures, protect=(), prevent=()) -> dict:
     protected = sorted(protect_set - failure_set)
     protected_set = set(protected)
     active_set = set(active_failures)
+    if _pace_groups(inventory):
+        horizon = DEFAULT_DURATION_MIN if horizon_min is None else horizon_min
+        return _simulate_pace(
+            inventory, active_failures, prevented, protected, horizon
+        )
     reverse = _reverse_adjacency(inventory, known)
 
     merged: dict[str, dict] = {}
@@ -389,14 +505,18 @@ def evaluate_scenario(inventory, scenario: dict) -> dict:
     failures = list(scenario["failures"])
     raw_duration = scenario.get("duration_min", DEFAULT_DURATION_MIN)
     duration_min = _parse_duration_min(raw_duration, "duration_min", "scenario")
-    baseline = simulate(inventory, failures)
+    baseline = simulate(inventory, failures, horizon_min=duration_min)
     rows: list[dict] = []
     for intervention in scenario["interventions"]:
         assets = sorted(intervention["assets"])
         if intervention["type"] == "protect":
-            result = simulate(inventory, failures, protect=assets)
+            result = simulate(
+                inventory, failures, protect=assets, horizon_min=duration_min
+            )
         else:
-            result = simulate(inventory, failures, prevent=assets)
+            result = simulate(
+                inventory, failures, prevent=assets, horizon_min=duration_min
+            )
         reduction = {
             "affected": baseline["affected_count"] - result["affected_count"],
             "critical": baseline["critical_affected"] - result["critical_affected"],
@@ -427,6 +547,9 @@ def evaluate_scenario(inventory, scenario: dict) -> dict:
         rows[best_index]["best"] = True
         best_id = rows[best_index]["id"]
 
+    assumptions = list(ASSUMPTIONS)
+    if _pace_groups(inventory):
+        assumptions.extend(PACE_ASSUMPTIONS)
     return {
         "id": scenario["id"],
         "name": scenario["name"],
@@ -437,7 +560,7 @@ def evaluate_scenario(inventory, scenario: dict) -> dict:
         "baseline": baseline,
         "interventions": rows,
         "best_intervention": best_id,
-        "assumptions": list(ASSUMPTIONS),
+        "assumptions": assumptions,
     }
 
 

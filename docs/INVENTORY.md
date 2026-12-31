@@ -69,17 +69,48 @@ vpn-hub,VPN hub,network,5,IT Ops,home,Ivanti Secure Workspace 22.7,vpn-hub.inval
 
 ### `dependencies.csv`
 
-Header:
+Legacy header (still supported, loads unchanged):
 
 ```
 from,to,kind,reason,source
 ```
+
+Extended header with the optional PACE failover columns:
+
+```
+from,to,kind,reason,source,pace_group,pace_tier,switchover_min,endurance_hours
+```
+
+The core columns `from`, `to`, `kind`, `reason` and `source` are required.
+Headers are parsed by column name like `assets.csv`. Any subset of the four
+PACE columns may appear in any order. Duplicate columns, unknown columns and
+missing core columns raise `InventoryError` with the file and line number.
+`serialize_dependencies_csv` keeps the legacy 5-column header when no edge has
+PACE data.
 
 Every row means "`from` depends on `to`". Allowed `kind` values are
 `depends_on`, `runs_on`, `hosted_on`, `connects_via`, `powered_by`,
 `supplied_by` and `managed_by`. `from` and `to` must exist in the asset file.
 Self edges are rejected. A duplicate `(from, to, kind)` row is rejected.
 `reason` is plain words up to 240 chars; `source` is provenance up to 64 chars.
+
+Optional PACE columns:
+
+| Column | Rule |
+|---|---|
+| `pace_group` | group id `^[a-z0-9][a-z0-9_.-]{0,63}$`; a group belongs to one consumer `from` |
+| `pace_tier` | `P`, `A`, `C` or `E` in failover order |
+| `switchover_min` | non-negative integer minutes, default `0` when blank; one value per group |
+| `endurance_hours` | positive number of hours in whole minutes, or blank for unlimited; per tier |
+
+A row is a plain dependency when all four PACE cells are blank. A PACE row
+needs both `pace_group` and `pace_tier`. Validation rejects invalid tiers,
+duplicate tiers in a group, a group without a `P` tier, and inconsistent
+groups (different consumer, kind or `switchover_min` within one group).
+`Inventory.pace_groups()` returns the groups and `Inventory.has_pace()` reports
+whether any PACE edge exists. Failover timing, cycles and result schemas are
+specified in `docs/PACE.md`; plain graph queries stay structural over all
+edges.
 
 Both files are optional. An empty or missing inventory is valid; the board
 shows an empty asset view. A dependency row pointing at an unknown asset is an
@@ -273,3 +304,5 @@ Calibrated probabilities are not implemented.
   (`MEMORY.md`), and historical backtesting reports guarded calibration bins
   (`BACKTEST.md`). No probability, time-to-impact or duration calibration model
   is implemented.
+- PACE failover timelines are `SIMULATED` model arithmetic over the optional
+  dependency columns described in `docs/PACE.md`; they are not probabilities.
