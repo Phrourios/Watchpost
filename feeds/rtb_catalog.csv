@@ -1,0 +1,5 @@
+category,domain,note,source
+ad-tech,ads.example.invalid,Seed example entry for ad-tech domain matching,seed-example
+ad-tech,tracker.example.invalid,Seed example entry for tracker domain matching,seed-example
+location-broker,geo.example.invalid,Seed example entry for location-broker domain matching,seed-example
+telemetry,metrics.example.invalid,Seed example entry for telemetry domain matching,seed-example

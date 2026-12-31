@@ -1,0 +1,8 @@
+mcc,label,tags,note,source
+5411,Grocery stores and supermarkets,household,Seed example rule for recurring household cadence,seed-example
+5912,Drug stores and pharmacies,health,Seed example rule for recurring health cadence,seed-example
+5541,Service stations,travel,Seed example rule for physical trail and travel windows,seed-example
+4121,Taxicabs and limousines,travel,Seed example rule for travel windows,seed-example
+7011,Lodging,travel,Seed example rule for travel windows,seed-example
+5732,Electronics stores,security-stack,Seed example rule for security-stack purchases,seed-example
+5812,Eating places and restaurants,dining,Seed example rule for general purchase counts,seed-example

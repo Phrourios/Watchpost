@@ -63,6 +63,23 @@ def _cost_text(cost) -> str:
     return text
 
 
+def _pace_summary(pace: dict) -> str:
+    parts = []
+    for group in pace["groups"]:
+        timeline = " -> ".join(
+            f"{row['tier']}@{row['provider']}:{row['activated_min']}-{row['ended_min']} {row['end_reason']}"
+            for row in group["timeline"]
+        )
+        failure = group["failure_min"]
+        parts.append(
+            f"{group['group']} consumer={group['consumer']} "
+            f"switchover={group['switchover_min']}m timeline=[{timeline}] "
+            f"down={group['downtime_min']}m gap={group['total_switchover_gap_min']}m "
+            f"failure={failure if failure is not None else 'none'}"
+        )
+    return " | ".join(parts)
+
+
 def _format_text(plan: dict) -> str:
     cs = plan.get("crew_schedule")
     if cs is None:
@@ -73,6 +90,8 @@ def _format_text(plan: dict) -> str:
             f"critical={baseline['critical_downtime_minutes']}m"
             f"{_cost_text(baseline.get('cost'))}"
         ]
+        if baseline.get("pace"):
+            lines.append("  pace: " + _pace_summary(baseline["pace"]))
         for row in plan["interventions"]:
             result = row["result"]
             lines.append(
@@ -81,6 +100,8 @@ def _format_text(plan: dict) -> str:
                 f"critical={result['critical_downtime_minutes']}m"
                 f"{_cost_text(result.get('cost'))}"
             )
+            if result.get("pace"):
+                lines.append(f"    pace: " + _pace_summary(result["pace"]))
     else:
         baseline = cs["baseline"]
         lines = [
@@ -105,6 +126,8 @@ def _format_text(plan: dict) -> str:
                     f"start={row['start_min']}m end={row['end_min']}m "
                     f"status={row['status']}"
                 )
+        if baseline.get("pace"):
+            lines.append("  pace: " + _pace_summary(baseline["pace"]))
         for row in cs["interventions"]:
             result = row["result"]
             lines.append(
@@ -114,6 +137,8 @@ def _format_text(plan: dict) -> str:
                 f"delta_critical={result['critical_downtime_delta_minutes']}m"
                 f"{_cost_text(result.get('cost'))}"
             )
+            if result.get("pace"):
+                lines.append(f"    pace: " + _pace_summary(result["pace"]))
     best = plan["best_downtime_intervention"]
     lines.append(f"  best: {best if best is not None else 'none'}")
     return "\n".join(lines)

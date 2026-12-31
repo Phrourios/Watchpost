@@ -10,7 +10,9 @@ The model does not predict probability. It answers when the modeled assets
 come back under the stated assumptions. An optional deterministic crew
 schedule adds repair-crew sequencing with a crew count setting. An optional
 hourly cost feed turns downtime into per-currency cost arithmetic labelled
-`SIMULATED`, not probability.
+`SIMULATED`, not probability. Optional PACE failover groups in
+`feeds/dependencies.csv` add failover timelines over the same horizon, as
+specified in `docs/PACE.md`.
 
 ## Scenario horizon
 
@@ -304,6 +306,52 @@ When a crew setting is active, `recovery_plan` adds:
 - top-level `assumptions`: the plain assumptions without "No repair sequencing
   or probability is modeled.", plus the crew assumptions below.
 
+## PACE failover in recovery planning
+
+When the inventory has at least one PACE group, recovery planning uses the
+deterministic PACE model in `docs/PACE.md` for availability over the horizon.
+Existing recovery keys stay at their names. Each variant (`baseline` and every
+intervention `result`, including crew-scheduled variants when crews are
+enabled) adds a `pace` block using the schema in `docs/PACE.md`, and each
+asset row adds `down_intervals` with `{start_min, end_min}` rows (`end_min` is
+null when no known recovery exists).
+
+Rules:
+
+1. Direct failures are down from minute 0 to their restore minute from
+   `feeds/recovery.csv`, or to the crew-scheduled `end_min` for a crew
+   variant. Unknown direct restore times stay down with no known end.
+2. Plain dependencies follow the asset's down intervals. PACE edges act only
+   through their group. A consumer's down intervals come from its PACE group
+   plus any plain dependencies.
+3. A tier provider's direct restore time is its return to health. If the
+   active tier's provider restores before the switchover to a later tier
+   completes, the consumer returns to the same tier at that restore minute
+   and the tier gets a fresh endurance clock. Once a later tier has taken
+   over, an earlier tier provider restoring later does not fail back. If no
+   later tier has a known healthy minute, the consumer fails at that minute
+   and stays down for the horizon.
+4. For an affected asset that is up at the horizon, `recovered_at_min` is
+   the end of its last down interval and `status` is `recovered`. For an
+   asset down at the horizon, a known future end gives `status:
+   "after_horizon"` with that end as `recovered_at_min`; no known end gives
+   `status: "unknown"` and `recovered_at_min: null`. `downtime_min` is the
+   clipped sum of its down intervals.
+5. Timeline points include every down interval start and end inside the
+   horizon plus `0` and the horizon. The snapshot rule
+   `down = start <= minute < end` matches the plain recovery rule.
+6. Protected assets stay up for the whole horizon. Unknown restore times stay
+   down for the whole horizon. `prevent` and `protect` keep their What-If
+   meanings.
+7. `recovery_plan` appends the PACE assumptions to its plan `assumptions` list
+   when PACE groups exist, before any cost assumptions. The per-variant
+   `pace.assumptions` list carries the PACE assumptions.
+8. Costs use each row's `downtime_min`, so PACE downtime is priced by the
+   same `SIMULATED` arithmetic and missing cost rows stay unknown.
+
+When no PACE group exists, no `pace` key and no `down_intervals` key appear;
+the plan, variants, crew schedule and costs keep the exact shapes above.
+
 ## Assumptions
 
 - Failures start at minute 0.
@@ -328,6 +376,8 @@ When a crew setting is active, `recovery_plan` adds:
   is validated.
 - No currency conversion is applied; subtotals are reported per currency.
 - Missing cost rows stay unknown and contribute nothing to cost subtotals.
+- PACE failover is `SIMULATED` model arithmetic, not probability; tiers run
+  in order P, A, C, E and there is no failback or retry of an exhausted tier.
 
 ## Limits
 
@@ -350,6 +400,8 @@ When a crew setting is active, `recovery_plan` adds:
 - Mixed currencies are reported as separate per-currency subtotals with no
   combined total.
 - Missing cost rows stay unknown and contribute nothing to currency subtotals.
+- PACE timelines use model arithmetic only, with no probability and no
+  validation against measured failover or battery runtime.
 
 ## Example
 
@@ -400,6 +452,9 @@ python3 board.py --root . --crews 2
 
 `tools/recovery.py` reads `feeds/assets.csv`, `feeds/dependencies.csv`,
 `feeds/recovery.csv`, optional `feeds/costs.csv` and scenario files. With
+PACE groups present, text output adds a `pace:` line for the baseline and each
+intervention result, and `--json` carries the full `pace` blocks and asset
+`down_intervals`. With
 `--scenario` it plans one scenario; otherwise it plans every scenario in
 `feeds/scenarios`. `--crews` sets the crew count (1..16); when absent it uses
 the scenario `crews` field or default `1`. `--horizon` overrides the scenario
