@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "name": "Watchpost standing PIRs",
+  "window_min": 1440,
+  "elevation": {"window_min": 120},
+  "silence": {
+    "stale_factor": 2,
+    "exposure_stale_min": 1440,
+    "verify_stale_min": 360
+  },
+  "pirs": [
+    {
+      "id": "PIR-1",
+      "priority": 1,
+      "title": "Service or network disruption",
+      "question": "Is a declared service or network path down or unreachable now?",
+      "sirs": [
+        {
+          "id": "SIR-1.1",
+          "title": "Local service and reachability probes",
+          "question": "Do declared checks or verify probes show a service or target down?",
+          "indicators": [
+            {
+              "id": "IND-1.1.1",
+              "domain": "net",
+              "title": "A declared service check reports DOWN",
+              "kind": "service_down",
+              "requires": ["edge-gw-01", "build-01", "mail-relay", "vpn-hub"],
+              "services": ["edge-gw-01", "build-01", "mail-relay", "vpn-hub"]
+            },
+            {
+              "id": "IND-1.1.2",
+              "domain": "verify",
+              "title": "A verify target is unreachable",
+              "kind": "verify_reachability",
+              "requires": ["verify"]
+            }
+          ]
+        },
+        {
+          "id": "SIR-1.2",
+          "title": "Events naming monitored assets",
+          "question": "Do recent cyber or network events match a monitored asset?",
+          "indicators": [
+            {
+              "id": "IND-1.2.1",
+              "domain": "cyber",
+              "title": "Recent cyber event matches a monitored asset",
+              "kind": "event_match",
+              "requires": ["news", "patch", "kev"],
+              "domains": ["cyber"],
+              "has_assets": true,
+              "window_min": 1440
+            },
+            {
+              "id": "IND-1.2.2",
+              "domain": "net",
+              "title": "Recent network event in the last day",
+              "kind": "event_match",
+              "requires": ["news", "board"],
+              "domains": ["net"],
+              "window_min": 1440
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PIR-2",
+      "priority": 1,
+      "title": "Collection integrity",
+      "question": "Are any feeds or sensors silent or stale?",
+      "sirs": [
+        {
+          "id": "SIR-2.1",
+          "title": "Feed and sensor silence",
+          "question": "Is a configured feed or sensor source stale or offline?",
+          "indicators": [
+            {
+              "id": "IND-2.1.1",
+              "domain": "feed_health",
+              "title": "A configured feed is stale or offline",
+              "kind": "feed_silent"
+            },
+            {
+              "id": "IND-2.1.2",
+              "domain": "sensor",
+              "title": "Recent sensor event reported",
+              "kind": "event_match",
+              "requires": ["inbox"],
+              "domains": ["sensor"],
+              "window_min": 1440
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PIR-3",
+      "priority": 2,
+      "title": "Exposure and certificate drift",
+      "question": "Has the owned external surface or certificate state changed or failed?",
+      "sirs": [
+        {
+          "id": "SIR-3.1",
+          "title": "Owned surface observations",
+          "question": "Do exposure snapshots or verify probes show a change, finding or certificate problem?",
+          "indicators": [
+            {
+              "id": "IND-3.1.1",
+              "domain": "exposure",
+              "title": "Exposure snapshot shows a DNS, CT or certificate status change",
+              "kind": "exposure_change",
+              "requires": ["exposure"],
+              "types": ["dns_change", "ct_new", "cert_status_change"]
+            },
+            {
+              "id": "IND-3.1.2",
+              "domain": "exposure",
+              "title": "Exposure finding on an owned endpoint or certificate",
+              "kind": "exposure_finding",
+              "requires": ["exposure"],
+              "ids": ["cert_expired", "cert_expiring", "cors_wildcard", "insecure_cookie"]
+            },
+            {
+              "id": "IND-3.1.3",
+              "domain": "verify",
+              "title": "Verify target certificate is expired or expiring",
+              "kind": "verify_tls_status",
+              "requires": ["verify"],
+              "statuses": ["expired", "expiring"]
+            },
+            {
+              "id": "IND-3.1.4",
+              "domain": "verify",
+              "title": "Verify reports a warning or critical finding",
+              "kind": "verify_finding",
+              "requires": ["verify"],
+              "levels": ["critical", "warning"]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PIR-4",
+      "priority": 2,
+      "title": "Regional or physical threat",
+      "question": "Are regional events or sensor reports active near monitored locations?",
+      "sirs": [
+        {
+          "id": "SIR-4.1",
+          "title": "Regional event reporting",
+          "question": "Do recent geo events report a notable incident?",
+          "indicators": [
+            {
+              "id": "IND-4.1.1",
+              "domain": "geo",
+              "title": "Recent geo event with hot score at or above 25",
+              "kind": "event_match",
+              "requires": ["news", "board"],
+              "domains": ["geo"],
+              "min_hot": 25,
+              "window_min": 1440
+            }
+          ]
+        },
+        {
+          "id": "SIR-4.2",
+          "title": "Sensor reporting",
+          "question": "Do recent sensor domain events exist?",
+          "indicators": [
+            {
+              "id": "IND-4.2.1",
+              "domain": "sensor",
+              "title": "Recent sensor domain event",
+              "kind": "event_match",
+              "requires": ["news", "board", "inbox"],
+              "domains": ["sensor"],
+              "window_min": 1440
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "PIR-5",
+      "priority": 3,
+      "title": "Adversary targeting monitored software",
+      "question": "Are exploited vulnerabilities or network events naming our monitored assets?",
+      "sirs": [
+        {
+          "id": "SIR-5.1",
+          "title": "Vulnerability and network reporting",
+          "question": "Do vulnerability or network events correlate with monitored assets in the last week?",
+          "indicators": [
+            {
+              "id": "IND-5.1.1",
+              "domain": "cyber",
+              "title": "Recent vulnerability event matches a monitored asset",
+              "kind": "event_match",
+              "requires": ["kev", "patch", "news"],
+              "domains": ["cyber"],
+              "categories": ["vuln"],
+              "has_assets": true,
+              "window_min": 10080
+            },
+            {
+              "id": "IND-5.1.2",
+              "domain": "net",
+              "title": "Recent network event matches a monitored asset",
+              "kind": "event_match",
+              "requires": ["board", "news"],
+              "domains": ["net"],
+              "has_assets": true,
+              "window_min": 10080
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

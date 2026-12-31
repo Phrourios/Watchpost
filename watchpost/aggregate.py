@@ -30,6 +30,7 @@ from .normalize import normalize_record
 from .providers import providers_report
 from .recovery import DEFAULT_CREWS, load_costs, load_recovery, recovery_plan, validate_crews
 from .schema import SchemaError, validate_event
+from .sef import report as sef_report
 from .spread import DEFAULT_BUDGET as SPREAD_BUDGET
 from .spread import DEFAULT_HOURS as SPREAD_HOURS
 from .spread import rank_interventions, spread_over_time
@@ -691,6 +692,7 @@ def build(
     board["backtest_summary"] = backtest_result["summary"]
     board["calibration"] = backtest_result["calibration"]
     board["federation_status"] = federation_status_report(root)
+    board["sef"] = sef_report(root, inventory)
     engagements = load_engagements(root, inventory)
     engagement_results, engagement_summary_payload = score_engagements(engagements, board)
     board["engagements"] = engagement_results

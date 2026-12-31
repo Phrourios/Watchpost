@@ -17,9 +17,22 @@ Headers are parsed by column name, so legacy 11-column files load unchanged
 and extended files may list the optional columns. Duplicate columns, unknown
 columns and missing core columns are ``InventoryError``.
 
-``feeds/dependencies.csv`` header (exact order)::
+``feeds/dependencies.csv`` legacy header (still supported)::
 
     from,to,kind,reason,source
+
+The extended header adds optional PACE failover columns::
+
+    from,to,kind,reason,source,pace_group,pace_tier,switchover_min,endurance_hours
+
+Dependency headers are parsed by column name. Any subset of the four optional
+PACE columns may appear in any order. A row with PACE values must carry both
+``pace_group`` and ``pace_tier``. Tiers are ``P``, ``A``, ``C`` and ``E``;
+``switchover_min`` is a non-negative integer (default 0) and one value per
+group; ``endurance_hours`` is a positive number of hours in whole minutes or
+blank for unlimited. One group belongs to one consumer ``from`` and one
+``kind``. Duplicate tiers, inconsistent groups and groups without ``P`` are
+``InventoryError`` with the file and line number.
 
 Multi-valued fields (``software``, ``packages``, ``cpes``, ``indicators``,
 ``tags``, ``cves``, ``asns`` in assets) use ``|`` as the separator inside a
@@ -54,6 +67,7 @@ import io
 import re
 from collections import deque
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 ASSET_KINDS = (
@@ -108,11 +122,21 @@ ASSET_HEADER_EXTENDED = (
 ASSET_OPTIONAL_COLUMNS = ("packages", "cpes", "asns")
 _KNOWN_ASSET_COLUMNS = frozenset(ASSET_HEADER + ASSET_OPTIONAL_COLUMNS)
 DEPENDENCY_HEADER = ("from", "to", "kind", "reason", "source")
+PACE_TIERS = ("P", "A", "C", "E")
+DEPENDENCY_OPTIONAL_COLUMNS = (
+    "pace_group",
+    "pace_tier",
+    "switchover_min",
+    "endurance_hours",
+)
+DEPENDENCY_HEADER_EXTENDED = DEPENDENCY_HEADER + DEPENDENCY_OPTIONAL_COLUMNS
+_KNOWN_DEPENDENCY_COLUMNS = frozenset(DEPENDENCY_HEADER_EXTENDED)
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 CVE_RE = re.compile(r"^CVE-[0-9]{4}-[0-9]{4,}$", re.IGNORECASE)
 ASN_RE = re.compile(r"^(?:AS)?([0-9]{1,10})$", re.IGNORECASE)
 _INT_RE = re.compile(r"^[0-9]+$")
+_HOURS_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?$")
 
 MAX_NAME = 120
 MAX_OWNER = 120
@@ -153,6 +177,32 @@ class Dependency:
     kind: str = "depends_on"
     reason: str = ""
     source: str = "manual"
+    pace_group: str = ""
+    pace_tier: str = ""
+    switchover_min: int = 0
+    endurance_hours: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class PaceTier:
+    tier: str
+    provider: str
+    endurance_hours: Decimal | None = None
+
+    @property
+    def endurance_min(self) -> int | None:
+        if self.endurance_hours is None:
+            return None
+        return int(Decimal(str(self.endurance_hours)) * 60)
+
+
+@dataclass(frozen=True)
+class PaceGroup:
+    name: str
+    consumer: str
+    kind: str
+    switchover_min: int
+    tiers: tuple[PaceTier, ...]
 
 
 @dataclass(frozen=True)
@@ -162,6 +212,52 @@ class Inventory:
 
     def asset(self, asset_id: str) -> Asset | None:
         return self.assets.get(asset_id)
+
+    def pace_groups(self) -> tuple[PaceGroup, ...]:
+        """Return validated PACE groups sorted by group name."""
+        raw: dict[str, dict] = {}
+        for edge in self.edges:
+            if not getattr(edge, "pace_group", ""):
+                continue
+            entry = raw.setdefault(
+                edge.pace_group,
+                {
+                    "consumer": edge.from_id,
+                    "kind": edge.kind,
+                    "switchover_min": edge.switchover_min,
+                    "tiers": {},
+                },
+            )
+            entry["tiers"][edge.pace_tier] = PaceTier(
+                tier=edge.pace_tier,
+                provider=edge.to_id,
+                endurance_hours=(
+                    None
+                    if edge.endurance_hours is None
+                    else Decimal(str(edge.endurance_hours))
+                ),
+            )
+        groups = []
+        for name in sorted(raw):
+            entry = raw[name]
+            ordered_tiers = tuple(
+                entry["tiers"][tier]
+                for tier in PACE_TIERS
+                if tier in entry["tiers"]
+            )
+            groups.append(
+                PaceGroup(
+                    name=name,
+                    consumer=entry["consumer"],
+                    kind=entry["kind"],
+                    switchover_min=entry["switchover_min"],
+                    tiers=ordered_tiers,
+                )
+            )
+        return tuple(groups)
+
+    def has_pace(self) -> bool:
+        return any(getattr(edge, "pace_group", "") for edge in self.edges)
 
     def _forward_adj(self) -> dict:
         raw: dict[str, set] = {}
@@ -434,6 +530,120 @@ def _validate_asset_values(
     )
 
 
+def _normalize_switchover(value, err) -> int:
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise err("switchover_min must be a non-negative integer")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and _INT_RE.fullmatch(value.strip()):
+        number = int(value.strip())
+    else:
+        raise err("switchover_min must be a non-negative integer")
+    if number < 0:
+        raise err("switchover_min must be a non-negative integer")
+    return number
+
+
+def _normalize_endurance(value, err) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise err("endurance_hours must be a positive number of hours in whole minutes")
+    if isinstance(value, Decimal):
+        number = value
+    elif isinstance(value, int):
+        number = Decimal(value)
+    elif isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise err("endurance_hours must be a positive number of hours in whole minutes")
+        number = Decimal(str(value))
+    elif isinstance(value, str):
+        text = value.strip()
+        if not _HOURS_RE.fullmatch(text):
+            raise err("endurance_hours must be a positive number of hours in whole minutes")
+        try:
+            number = Decimal(text)
+        except InvalidOperation:
+            raise err("endurance_hours must be a positive number of hours in whole minutes") from None
+    else:
+        raise err("endurance_hours must be a positive number of hours in whole minutes")
+    if not number.is_finite() or number <= 0:
+        raise err("endurance_hours must be a positive number of hours in whole minutes")
+    if (number * 60) != (number * 60).to_integral_value():
+        raise err("endurance_hours must be a positive number of hours in whole minutes")
+    return number
+
+
+def _normalize_pace_values(
+    *, pace_group, pace_tier, switchover_min, endurance_hours, err
+) -> tuple[str, str, int, Decimal | None]:
+    group = pace_group.strip() if isinstance(pace_group, str) else pace_group
+    tier = pace_tier.strip() if isinstance(pace_tier, str) else pace_tier
+    if group is None:
+        group = ""
+    if tier is None:
+        tier = ""
+    if not isinstance(group, str):
+        raise err("pace_group must be a string")
+    if not isinstance(tier, str):
+        raise err("pace_tier must be a string")
+    switchover = _normalize_switchover(switchover_min, err)
+    endurance = _normalize_endurance(endurance_hours, err)
+    if not group and not tier:
+        if switchover != 0 or endurance is not None:
+            raise err("pace_group and pace_tier are required for a PACE edge")
+        return "", "", 0, None
+    if not group:
+        raise err("pace_group is required for a PACE edge")
+    if not ID_RE.fullmatch(group):
+        raise err("invalid pace group id")
+    if not tier:
+        raise err("pace_tier is required for a PACE edge")
+    if tier not in PACE_TIERS:
+        raise err("invalid pace tier; expected P, A, C or E")
+    return group, tier, switchover, endurance
+
+
+def _validate_pace_groups(rows) -> None:
+    groups: dict[str, dict] = {}
+    for err, edge in rows:
+        if not edge.pace_group:
+            continue
+        entry = groups.get(edge.pace_group)
+        if entry is None:
+            groups[edge.pace_group] = {
+                "consumer": edge.from_id,
+                "kind": edge.kind,
+                "switchover_min": edge.switchover_min,
+                "tiers": {edge.pace_tier: err},
+                "first_err": err,
+            }
+            continue
+        if edge.from_id != entry["consumer"]:
+            raise err(
+                f"inconsistent pace group {edge.pace_group}: consumer must be {entry['consumer']}"
+            )
+        if edge.kind != entry["kind"]:
+            raise err(
+                f"inconsistent pace group {edge.pace_group}: kind must be {entry['kind']}"
+            )
+        if edge.switchover_min != entry["switchover_min"]:
+            raise err(
+                f"inconsistent pace group {edge.pace_group}: switchover_min must be {entry['switchover_min']}"
+            )
+        if edge.pace_tier in entry["tiers"]:
+            raise err(
+                f"duplicate tier {edge.pace_tier} in pace group {edge.pace_group}"
+            )
+        entry["tiers"][edge.pace_tier] = err
+    for name in sorted(groups):
+        entry = groups[name]
+        if "P" not in entry["tiers"]:
+            raise entry["first_err"](f"pace group {name} is missing primary tier P")
+
+
 def _validate_dependency_values(
     *,
     from_id,
@@ -443,6 +653,10 @@ def _validate_dependency_values(
     source,
     err,
     asset_ids,
+    pace_group="",
+    pace_tier="",
+    switchover_min=0,
+    endurance_hours=None,
 ) -> Dependency:
     if not isinstance(from_id, str) or not ID_RE.fullmatch(from_id):
         raise err("invalid from asset id")
@@ -461,7 +675,24 @@ def _validate_dependency_values(
         raise err(f"reason exceeds {MAX_REASON} characters")
     if not isinstance(source, str) or len(source) > MAX_SOURCE:
         raise err(f"source exceeds {MAX_SOURCE} characters")
-    return Dependency(from_id=from_id, to_id=to_id, kind=kind, reason=reason, source=source)
+    group, tier, switchover, endurance = _normalize_pace_values(
+        pace_group=pace_group,
+        pace_tier=pace_tier,
+        switchover_min=switchover_min,
+        endurance_hours=endurance_hours,
+        err=err,
+    )
+    return Dependency(
+        from_id=from_id,
+        to_id=to_id,
+        kind=kind,
+        reason=reason,
+        source=source,
+        pace_group=group,
+        pace_tier=tier,
+        switchover_min=switchover,
+        endurance_hours=endurance,
+    )
 
 
 def _iter_csv_records(text: str, filename: str):
@@ -560,6 +791,26 @@ def parse_assets_csv(text: str, filename: str = "assets.csv") -> dict:
     return _parse_assets(text, filename, "manual")
 
 
+def _dependency_header_positions(header_row, filename: str, lineno: int) -> dict:
+    names = [cell.strip() for cell in header_row]
+    positions: dict[str, int] = {}
+    for pos, name in enumerate(names):
+        if name in positions:
+            raise _err(filename, lineno, f"duplicate dependencies header column: {name}")
+        positions[name] = pos
+    missing = [name for name in DEPENDENCY_HEADER if name not in positions]
+    if missing:
+        raise _err(
+            filename, lineno, "invalid dependencies header; missing " + ",".join(missing)
+        )
+    unknown = [name for name in names if name not in _KNOWN_DEPENDENCY_COLUMNS]
+    if unknown:
+        raise _err(
+            filename, lineno, f"invalid dependencies header; unknown column: {unknown[0]}"
+        )
+    return positions
+
+
 def _parse_dependencies(
     text: str, filename: str, asset_ids, default_source: str
 ) -> tuple:
@@ -568,33 +819,43 @@ def _parse_dependencies(
     if header is None:
         return ()
     header_line, header_row = header
-    if tuple(cell.strip() for cell in header_row) != DEPENDENCY_HEADER:
-        expected = ",".join(DEPENDENCY_HEADER)
-        raise _err(filename, header_line, f"invalid dependencies header; expected {expected}")
+    positions = _dependency_header_positions(header_row, filename, header_line)
     known = None if asset_ids is None else set(asset_ids)
     edges = []
     seen: set = set()
+    pace_rows = []
     for lineno, row in records:
         err = lambda message, _f=filename, _l=lineno: _err(_f, _l, message)
-        if len(row) != len(DEPENDENCY_HEADER):
+        if len(row) != len(header_row):
             raise err(
-                f"expected {len(DEPENDENCY_HEADER)} columns, got {len(row)}"
+                f"expected {len(header_row)} columns, got {len(row)}"
             )
-        from_id, to_id, kind, reason, source = (cell.strip() for cell in row)
+        cells = [cell.strip() for cell in row]
+
+        def col(name: str) -> str:
+            pos = positions.get(name)
+            return cells[pos] if pos is not None else ""
+
         edge = _validate_dependency_values(
-            from_id=from_id,
-            to_id=to_id,
-            kind=kind,
-            reason=reason,
-            source=source or default_source,
+            from_id=col("from"),
+            to_id=col("to"),
+            kind=col("kind"),
+            reason=col("reason"),
+            source=col("source") or default_source,
             err=err,
             asset_ids=known,
+            pace_group=col("pace_group"),
+            pace_tier=col("pace_tier"),
+            switchover_min=col("switchover_min"),
+            endurance_hours=col("endurance_hours"),
         )
         key = (edge.from_id, edge.to_id, edge.kind)
         if key in seen:
             raise err(f"duplicate dependency: {edge.from_id}->{edge.to_id} ({edge.kind})")
         seen.add(key)
         edges.append(edge)
+        pace_rows.append((err, edge))
+    _validate_pace_groups(pace_rows)
     return tuple(edges)
 
 
@@ -638,13 +899,14 @@ def validate_inventory(inventory: Inventory) -> Inventory:
     if not isinstance(inventory.edges, (list, tuple)):
         raise InventoryError("inventory edges must be a tuple")
     seen: set = set()
+    pace_rows = []
     for edge in inventory.edges:
         if not isinstance(edge, Dependency):
             raise InventoryError("inventory edge is not a Dependency")
         err = lambda message, _e=edge: InventoryError(
             f"dependency {_e.from_id}->{_e.to_id} ({_e.kind}): {message}"
         )
-        _validate_dependency_values(
+        normalized = _validate_dependency_values(
             from_id=edge.from_id,
             to_id=edge.to_id,
             kind=edge.kind,
@@ -652,11 +914,17 @@ def validate_inventory(inventory: Inventory) -> Inventory:
             source=edge.source,
             err=err,
             asset_ids=ids,
+            pace_group=getattr(edge, "pace_group", ""),
+            pace_tier=getattr(edge, "pace_tier", ""),
+            switchover_min=getattr(edge, "switchover_min", 0),
+            endurance_hours=getattr(edge, "endurance_hours", None),
         )
-        key = (edge.from_id, edge.to_id, edge.kind)
+        key = (normalized.from_id, normalized.to_id, normalized.kind)
         if key in seen:
             raise err("duplicate dependency")
         seen.add(key)
+        pace_rows.append((err, normalized))
+    _validate_pace_groups(pace_rows)
     return inventory
 
 
@@ -725,15 +993,50 @@ def serialize_assets_csv(assets) -> str:
     return out.getvalue()
 
 
+def _format_endurance(value) -> str:
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, Decimal):
+        value = Decimal(str(value))
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
 def serialize_dependencies_csv(edges) -> str:
     """Serialize dependencies as canonical dependencies.csv text."""
     values = list(edges)
     values.sort(key=lambda edge: (edge.from_id, edge.to_id, edge.kind))
+    extended = any(
+        getattr(edge, "pace_group", "")
+        or getattr(edge, "pace_tier", "")
+        or getattr(edge, "switchover_min", 0)
+        or getattr(edge, "endurance_hours", None) is not None
+        for edge in values
+    )
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(DEPENDENCY_HEADER)
+    if not extended:
+        writer.writerow(DEPENDENCY_HEADER)
+        for edge in values:
+            writer.writerow([edge.from_id, edge.to_id, edge.kind, edge.reason, edge.source])
+        return out.getvalue()
+    writer.writerow(DEPENDENCY_HEADER_EXTENDED)
     for edge in values:
-        writer.writerow([edge.from_id, edge.to_id, edge.kind, edge.reason, edge.source])
+        writer.writerow(
+            [
+                edge.from_id,
+                edge.to_id,
+                edge.kind,
+                edge.reason,
+                edge.source,
+                getattr(edge, "pace_group", ""),
+                getattr(edge, "pace_tier", ""),
+                str(getattr(edge, "switchover_min", 0) or 0),
+                _format_endurance(getattr(edge, "endurance_hours", None)),
+            ]
+        )
     return out.getvalue()
 
 
@@ -744,9 +1047,14 @@ __all__ = [
     "ASSET_HEADER_EXTENDED",
     "ASSET_OPTIONAL_COLUMNS",
     "DEPENDENCY_HEADER",
+    "DEPENDENCY_HEADER_EXTENDED",
+    "DEPENDENCY_OPTIONAL_COLUMNS",
+    "PACE_TIERS",
     "InventoryError",
     "Asset",
     "Dependency",
+    "PaceGroup",
+    "PaceTier",
     "Inventory",
     "parse_assets_csv",
     "parse_dependencies_csv",

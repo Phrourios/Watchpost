@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
+from .pace import PACE_ASSUMPTIONS, availability, is_down, normalize_intervals
 from .whatif import (
     DEFAULT_CREWS,
     DEFAULT_DURATION_MIN,
@@ -487,6 +488,169 @@ def _cost_report(rows: list[dict], costs: Mapping[str, CostRate]) -> dict:
     }
 
 
+def _has_pace(inventory) -> bool:
+    getter = getattr(inventory, "pace_groups", None)
+    return bool(tuple(getter())) if getter is not None else False
+
+
+def _pace_asset_role(intervals, horizon: int) -> tuple[str, int | None]:
+    intervals = normalize_intervals(intervals)
+    if is_down(intervals, horizon):
+        for start, end in intervals:
+            if start <= horizon and (end is None or horizon < end):
+                if end is None:
+                    return "unknown", None
+                return "after_horizon", end
+    if not intervals:
+        return "unknown", None
+    last_end = max(
+        (end for _start, end in intervals if end is not None),
+        default=None,
+    )
+    if last_end is None:
+        return "unknown", None
+    return "recovered", last_end
+
+
+def _intervals_downtime(intervals, horizon: int) -> int:
+    total = 0
+    for start, end in normalize_intervals(intervals):
+        left = max(0, start)
+        right = horizon if end is None else min(end, horizon)
+        if right > left:
+            total += right - left
+    return total
+
+
+def _build_variant_pace(
+    inventory,
+    sim: dict,
+    horizon: int,
+    direct_values: dict[str, int | None],
+    costs=None,
+) -> dict:
+    failed = sorted(sim["failed"])
+    protected = list(sim.get("protected", ()))
+    direct_down = {}
+    for asset_id in failed:
+        restore = direct_values.get(asset_id)
+        direct_down[asset_id] = [(0, None if restore is None else restore)]
+    down, pace_block = availability(
+        inventory,
+        direct_down,
+        protected=protected,
+        horizon_min=horizon,
+    )
+    affected = sorted(
+        asset_id
+        for asset_id, intervals in down.items()
+        if any(start <= horizon for start, _end in normalize_intervals(intervals))
+    )
+    failed_set = set(failed)
+    rows: list[dict] = []
+    critical_map: dict[str, bool] = {}
+    for asset_id in affected:
+        intervals = normalize_intervals(down.get(asset_id, ()))
+        asset = inventory.assets[asset_id]
+        criticality = asset.criticality
+        critical = criticality >= 4
+        critical_map[asset_id] = critical
+        status, recovered_at = _pace_asset_role(intervals, horizon)
+        downtime = _intervals_downtime(intervals, horizon)
+        rows.append(
+            {
+                "asset_id": asset_id,
+                "direct_failed": asset_id in failed_set,
+                "criticality": criticality,
+                "recovered_at_min": recovered_at,
+                "status": status,
+                "downtime_min": downtime,
+                "critical": critical,
+                "down_intervals": [
+                    {"start_min": start, "end_min": end}
+                    for start, end in intervals
+                    if start <= horizon
+                ],
+            }
+        )
+
+    points = {0, horizon}
+    for row in rows:
+        for interval in row["down_intervals"]:
+            for value in (interval["start_min"], interval["end_min"]):
+                if isinstance(value, int) and 1 <= value <= horizon:
+                    points.add(value)
+
+    timeline: list[dict] = []
+    row_intervals = {
+        row["asset_id"]: normalize_intervals(down.get(row["asset_id"], ()))
+        for row in rows
+    }
+    for minute in sorted(points):
+        down_ids = [
+            row["asset_id"]
+            for row in rows
+            if is_down(row_intervals[row["asset_id"]], minute)
+        ]
+        critical_down = [
+            asset_id for asset_id in down_ids if critical_map[asset_id]
+        ]
+        timeline.append(
+            {
+                "minute": minute,
+                "down": down_ids,
+                "down_count": len(down_ids),
+                "critical_down": critical_down,
+                "critical_count": len(critical_down),
+            }
+        )
+
+    downtime_minutes = 0
+    critical_downtime_minutes = 0
+    for index in range(len(timeline) - 1):
+        start = timeline[index]
+        span = timeline[index + 1]["minute"] - start["minute"]
+        downtime_minutes += start["down_count"] * span
+        critical_downtime_minutes += start["critical_count"] * span
+
+    recovered_rows = [row for row in rows if row["status"] == "recovered"]
+    first_recovery_min = (
+        min(row["recovered_at_min"] for row in recovered_rows)
+        if recovered_rows
+        else None
+    )
+    if rows and len(recovered_rows) == len(rows):
+        full_recovery_min = max(row["recovered_at_min"] for row in recovered_rows)
+    else:
+        full_recovery_min = None
+    unrecovered = sorted(
+        row["asset_id"] for row in rows if row["status"] != "recovered"
+    )
+    unknown_recovery = sorted(
+        row["asset_id"] for row in rows if row["status"] == "unknown"
+    )
+
+    variant = {
+        "affected": affected,
+        "failed": failed,
+        "assets": rows,
+        "timeline": timeline,
+        "downtime_minutes": downtime_minutes,
+        "critical_downtime_minutes": critical_downtime_minutes,
+        "asset_hours": round(downtime_minutes / 60, 2),
+        "critical_asset_hours": round(critical_downtime_minutes / 60, 2),
+        "first_recovery_min": first_recovery_min,
+        "full_recovery_min": full_recovery_min,
+        "unrecovered": unrecovered,
+        "unknown_recovery": unknown_recovery,
+        "classification": "SIMULATED",
+        "pace": pace_block,
+    }
+    if costs is not None:
+        variant["cost"] = _cost_report(rows, costs)
+    return variant
+
+
 def _build_variant(
     inventory,
     sim: dict,
@@ -642,6 +806,10 @@ def _variant(inventory, sim: dict, recovery_times, horizon: int, costs=None) -> 
         asset_id: _restore_min_for(recovery_times, asset_id)
         for asset_id in failed
     }
+    if _has_pace(inventory):
+        return _build_variant_pace(
+            inventory, sim, horizon, direct_values, costs=costs
+        )
     return _build_variant(
         inventory, sim, horizon, direct_values, costs=costs
     )
@@ -683,9 +851,14 @@ def _scheduled_variant(
         )
         for asset_id in failed
     }
-    variant = _build_variant(
-        inventory, sim, horizon, direct_values, costs=costs
-    )
+    if _has_pace(inventory):
+        variant = _build_variant_pace(
+            inventory, sim, horizon, direct_values, costs=costs
+        )
+    else:
+        variant = _build_variant(
+            inventory, sim, horizon, direct_values, costs=costs
+        )
     for row in variant["assets"]:
         asset_id = row["asset_id"]
         assignment = assignments.get(asset_id)
@@ -780,7 +953,7 @@ def recovery_plan(
     else:
         crew_count = None
 
-    baseline_sim = simulate(inventory, failures)
+    baseline_sim = simulate(inventory, failures, horizon_min=horizon)
     baseline = _variant(
         inventory, baseline_sim, times, horizon, costs=cost_map
     )
@@ -809,9 +982,13 @@ def recovery_plan(
         if not isinstance(assets, (list, tuple)):
             raise RecoveryError(f"intervention {item_id}: assets must be a list")
         if item_type == "protect":
-            simulated = simulate(inventory, failures, protect=assets)
+            simulated = simulate(
+                inventory, failures, protect=assets, horizon_min=horizon
+            )
         elif item_type == "prevent":
-            simulated = simulate(inventory, failures, prevent=assets)
+            simulated = simulate(
+                inventory, failures, prevent=assets, horizon_min=horizon
+            )
         else:
             raise RecoveryError(f"intervention {item_id}: invalid type")
         result = _variant(
@@ -864,6 +1041,8 @@ def recovery_plan(
     plan_assumptions = list(
         ASSUMPTIONS if crew_count is None else CREW_PLAN_ASSUMPTIONS
     )
+    if _has_pace(inventory):
+        plan_assumptions.extend(PACE_ASSUMPTIONS)
     if cost_map is not None:
         plan_assumptions.extend(COST_ASSUMPTIONS)
     plan = {
