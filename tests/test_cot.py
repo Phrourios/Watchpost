@@ -919,8 +919,9 @@ class EndToEndTests(unittest.TestCase):
             board = json.loads((root / "data" / "board.json").read_text())
             exported = board_to_cot(board)
             self.assertEqual(len(exported), 3)
-            with (root / "feeds" / "feeds.txt").open("a", encoding="utf-8") as handle:
-                handle.write("cot\tCOT INGEST\trss\thttps://example.invalid/cot.xml\t60\n")
+            self.assertIn(
+                "cot\tCOT INGEST\trss\thttps://example.invalid/cot.xml\t60",
+                (root / "feeds" / "feeds.txt").read_text(encoding="utf-8"))
             export_path = root / "out.xml"
             export_path.write_text(render_cot(exported), encoding="utf-8")
             code, out, err = run_cli(

@@ -336,11 +336,48 @@ identifier values, account values, device values, location values, nameserver
 values, app names, contacted domains, merchants or amounts.
 `shareable_summary(report)` builds the same allowlist from a report.
 
-Wall isolation: this slice does not edit `watchpost/aggregate.py`, `board.py`,
-`web/app.js` or `web/shell.html`. No Footprint object is added to `wall.json` or
-the wall page. If a later change wires Footprint data outward, it must use only
-the `shareable` allowlist and never copy the local report. Footprint data lives
-in `feeds/principals.csv`, `feeds/rtb_catalog.csv`, `feeds/mcc_rules.csv`,
+## Board payload and demo seeds
+
+`python3 board.py` always writes `board["footprint"]` as an object with exactly
+these keys: `present`, `api`, `generated_at`, `caveat`, `summary`, `shareable`,
+`principals`, `bridges`, `lenses`.
+
+- `present` is `true` when `feeds/principals.csv` exists and `false` when it is
+  missing.
+- `api` is `watchpost-footprint/1`; `caveat` is `FOOTPRINT_CAVEAT`;
+  `generated_at` is the build `generated_at`.
+- `principals` holds principal metadata only: id, kind, role, name,
+  compartments, consent, consent_source, declared_at, source and declaration
+  counts. Raw declared email, phone, handle, domain, identifier, account,
+  device, location and nameserver values are omitted.
+- `bridges` holds the bridge rows with `id`, `value`, `compartments`,
+  `principals`, `basis` and `evidence`.
+- `lenses` holds the five lens dicts with their observations.
+- `summary` and `shareable` hold the allowlisted counts from `build_report`.
+- The full `graph`, raw `mobile` detail and raw `purchases` detail are not
+  copied into the board payload.
+
+When `feeds/principals.csv` is missing, the build succeeds with `present: false`
+and valid empty structures: empty `principals` and `bridges` lists, five lens
+dicts with zero observations, zeroed summary counts, a valid shareable summary
+and the fixed caveat. When Footprint data is invalid (for example bad
+principals, catalog, rulebook or stored analyzer data), the build fails with
+`FootprintError`.
+
+`tools/demo_data.py` seeds `feeds/principals.csv`, `feeds/rtb_catalog.csv` and
+`feeds/mcc_rules.csv` into a temp demo root from the repository seed files when
+those files are absent, so the demo board matches the repository seeds.
+
+`board["footprint"]` is operator-only data in `data/board.json` and the board
+page. The FOOTPRINT UI view will read `board["footprint"]`. Wall mode never
+contains `footprint` keys or data.
+
+## Wall isolation
+
+`wall_payload` does not copy `board["footprint"]`, `board["pir"]` or
+`board["cot"]`. `data/wall.json` and `web/wall.html` contain no Footprint keys
+or values. Footprint data lives in `feeds/principals.csv`,
+`feeds/rtb_catalog.csv`, `feeds/mcc_rules.csv`,
 `data/footprint/mobile_privacy.ndjson` and `data/footprint/purchases.csv`.
 `data/` is ignored by git. Import writes use atomic file replacement and do not
 write elsewhere.

@@ -630,6 +630,21 @@ class EvalContext:
     status_cache: dict = field(default_factory=dict)
 
 
+def _validate_board(board, source: str = "data/board.json") -> tuple:
+    if not isinstance(board, dict):
+        raise PirError(f"{source}: must be a JSON object")
+    for key in ("items", "feeds", "services"):
+        if not isinstance(board.get(key), list):
+            raise PirError(f"{source}: {key} must be a list")
+    for key in ("exposure", "verify"):
+        if not isinstance(board.get(key), dict):
+            raise PirError(f"{source}: {key} must be an object")
+    generated = _parse_ts(board.get("generated_at"))
+    if generated is None:
+        raise PirError(f"{source}: generated_at must be a timestamp")
+    return board, generated
+
+
 def _load_board(root: Path) -> tuple:
     path = root / "data" / "board.json"
     try:
@@ -645,18 +660,7 @@ def _load_board(root: Path) -> tuple:
         board = json.loads(text)
     except ValueError:
         raise PirError("data/board.json: invalid JSON") from None
-    if not isinstance(board, dict):
-        raise PirError("data/board.json: must be a JSON object")
-    for key in ("items", "feeds", "services"):
-        if not isinstance(board.get(key), list):
-            raise PirError(f"data/board.json: {key} must be a list")
-    for key in ("exposure", "verify"):
-        if not isinstance(board.get(key), dict):
-            raise PirError(f"data/board.json: {key} must be an object")
-    generated = _parse_ts(board.get("generated_at"))
-    if generated is None:
-        raise PirError("data/board.json: generated_at must be a timestamp")
-    return board, generated
+    return _validate_board(board)
 
 
 def _load_health(root: Path) -> tuple:
@@ -705,12 +709,15 @@ def _load_health(root: Path) -> tuple:
     return latest, latest_ok
 
 
-def _load_context(root, now) -> EvalContext:
+def _load_context(root, now, board=None) -> EvalContext:
     root_path = Path(root)
     now_dt = resolve_now(now)
     config = load_pir_config(root_path)
     grades = _load_grades(root_path)
-    board, generated = _load_board(root_path)
+    if board is None:
+        board, generated = _load_board(root_path)
+    else:
+        board, generated = _validate_board(board, "board")
     health, health_ok = _load_health(root_path)
     checks = _load_checks(root_path)
     feeds_config = _load_feeds_config(root_path)
@@ -2075,9 +2082,37 @@ def validate_pir_config(root) -> dict:
     return _validate_summary(Path(root))
 
 
-def pir_report(root, now=None) -> dict:
+def empty_pir_report(generated_at: str) -> dict:
+    """Return the clean board payload used when feeds/pirs.json is absent."""
+    return {
+        "present": False,
+        "api": PIR_API,
+        "checked_at": generated_at,
+        "board_generated_at": generated_at,
+        "summary": {
+            "pirs": 0,
+            "yes": 0,
+            "no": 0,
+            "unknown": 0,
+            "indicators": 0,
+            "indicators_yes": 0,
+            "indicators_no": 0,
+            "indicators_unknown": 0,
+            "elevations": 0,
+            "alerts": 0,
+            "disagreements": 0,
+        },
+        "pirs": [],
+        "elevations": [],
+        "alerts": [],
+        "disagreements": [],
+        "caveat": PIR_CAVEAT,
+    }
+
+
+def pir_report(root, now=None, board=None) -> dict:
     """Evaluate every PIR from the root's config, board and health files."""
-    ctx = _load_context(root, now)
+    ctx = _load_context(root, now, board=board)
     pir_results = [_evaluate_pir(ctx, pir) for pir in ctx.config.pirs]
     pir_results.sort(key=lambda row: (row["priority"], row["id"]))
     elevations = _elevations(ctx, pir_results)
@@ -2141,6 +2176,7 @@ __all__ = [
     "parse_pir_config",
     "load_pir_config",
     "validate_pir_config",
+    "empty_pir_report",
     "pir_report",
     "resolve_now",
 ]
