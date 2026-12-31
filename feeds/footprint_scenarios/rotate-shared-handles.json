@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "rotate-shared-handles",
+  "title": "Rotate shared handles and device labels",
+  "assumptions": [
+    "Handles and device labels that repeat across compartments are replaced with unique values in each compartment."
+  ],
+  "actions": [
+    {"type": "remove_subtype", "subtype": "handle"},
+    {"type": "remove_subtype", "subtype": "device"}
+  ]
+}
