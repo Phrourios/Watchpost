@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "id": "separate-home-compartment",
+  "title": "Separate shared links from the home compartment",
+  "assumptions": [
+    "Values declared in the home compartment no longer appear in any other compartment."
+  ],
+  "actions": [
+    {"type": "remove_compartment_links", "compartment": "home"}
+  ]
+}

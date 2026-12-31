@@ -47,9 +47,19 @@ class TestAggregate(unittest.TestCase):
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
                                           "backtest_summary", "calibration", "federation_status",
-                                          "engagements", "engagement_summary", "sef"})
+                                          "engagements", "engagement_summary", "sef",
+                                          "pir", "footprint", "cot"})
             self.assertEqual(board["schema"], 0)
             self.assertEqual(board["node"], "POST-01")
+            self.assertTrue(board["pir"]["present"])
+            self.assertEqual(board["pir"]["api"], "watchpost-pir/1")
+            self.assertTrue(board["pir"]["pirs"])
+            self.assertTrue(board["footprint"]["present"])
+            self.assertEqual(board["footprint"]["api"], "watchpost-footprint/1")
+            self.assertTrue(board["footprint"]["principals"])
+            self.assertTrue(board["cot"]["present"])
+            self.assertEqual(board["cot"]["api"], "watchpost-cot/1")
+            self.assertTrue(board["cot"]["source_configured"])
             self.assertTrue(any(i["priv"] for i in board["items"]))
             self.assertIn(demo_data.SENTINEL, json.dumps(board))
             self.assertIn(demo_data.SENTINEL, board_html)
@@ -178,7 +188,9 @@ class TestAggregate(unittest.TestCase):
                         "lead_minutes", "local_peer", "local_key_id", "key_ids",
                         "engagements", "engagement_summary", "by_technique",
                         "operations_with_missed", "coverage_fraction",
-                        "exposure", "exposure_summary", "snapshot_id", "certs_expiring"):
+                        "exposure", "exposure_summary", "snapshot_id", "certs_expiring",
+                        "pir", "footprint", "cot", "exportable_items", "public_items",
+                        "shareable", "lenses"):
                 self.assertNotIn(f'"{key}"', wall_text)
             for asset in board["assets"]:
                 self.assertNotIn(asset["id"], wall_text)

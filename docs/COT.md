@@ -158,26 +158,77 @@ takes the already-normalized path and builds provenance from the envelope:
 envelope. `raw_ref` is `cot:<source>:<id>`. Confidence `0.5` is the collector
 trust weight, not a probability.
 
-The source must be a feed id in `feeds/feeds.txt`, or the next build rejects
-the records. The CLI checks that file when it exists and fails with a clean
-error when the source is missing. To enable the default source, add a row
-such as:
+The source must still be a feed id in `feeds/feeds.txt`, or the next build
+rejects the records. The CLI checks that file when it exists and fails with a
+clean error when the source is missing. The repository seed `feeds/feeds.txt`
+now carries the default `cot` feed row:
 
 ```
 cot	COT INGEST	rss	https://example.invalid/cot.xml	60
 ```
 
-The import command appends one health line to `data/health/cot.jsonl` with
-collector `cot`, the source, run id, fetched time and result.
+`tools/demo_data.py` writes the same row into its temp demo root. For a custom
+source, add its own row to `feeds/feeds.txt`; the source id must match a
+configured feed id. The import command appends one health line to
+`data/health/cot.jsonl` with collector `cot`, the source, run id, fetched time
+and result.
 
 ### Privacy
 
 CoT coordinates can be sensitive. Imported events are written with
 `priv: true`, so the wall payload and wall page never include them. Export
-only reads items with `priv: false`, and it never reads `body` or `prov`.
-There is no wall integration for this slice: map and wall views do not show
-CoT markers, range rings or shape overlays. Treat exported CoT files as
-sensitive because they contain asset locations and public event coordinates.
+only reads items with `priv: false`, and it never reads `body` or `prov`. The
+wall payload never contains `board["cot"]` keys or data, and wall views do not
+show CoT markers, range rings or shape overlays.
+`board["cot"]["public_items"]` lists only exportable items with `priv: false`;
+private items never appear there. Treat exported CoT files as sensitive
+because they contain asset locations and public event coordinates.
+
+## Board payload and demo seeds
+
+`python3 board.py` always writes `board["cot"]` as an object with exactly these
+keys: `present`, `api`, `generated_at`, `exportable_items`, `exportable_assets`,
+`private_items_skipped`, `items_without_coords`, `assets_without_location`,
+`imported_records`, `source_configured`, `source_id`, `assets`, `public_items`
+and `caveat`.
+
+- `present` is `true`, `api` is `watchpost-cot/1` and `source_id` is `cot`.
+- `generated_at` is the board build `generated_at`.
+- `exportable_items` and `public_items` come from the CoT export rules: item
+  `priv` must be exactly `false`, coordinates must be valid latitude and
+  longitude, and item time must be valid. Rows are sorted by `time` then
+  `uid`. Each public item row has `uid`, `id`, `src`, `dom`, `cat`, `title`,
+  `time`, `lat`, `lon` and `classification`.
+- `exportable_assets` and `assets` come from the same asset export rules:
+  located assets matched to a non-private board location with valid
+  coordinates, sorted by `uid`. Each asset row has `uid`, `asset_id`, `name`,
+  `kind`, `criticality`, `location`, `lat` and `lon`.
+- `private_items_skipped` counts items whose `priv` is not exactly `false`.
+  `items_without_coords` counts public items with missing or invalid
+  coordinates. `assets_without_location` counts non-private assets whose
+  location does not match a non-private board location.
+- Counts and lists match `board_to_cot(board)` exactly: the number of exported
+  events equals `exportable_items + exportable_assets`.
+- `imported_records` counts valid JSON object lines in `data/raw/cot.jsonl`; a
+  missing file counts as `0`. Imported record details are not copied into the
+  board payload.
+- `source_configured` is `true` when feed id `cot` is in the board feeds.
+- `caveat` is a fixed text that states private items and private locations are
+  excluded and coordinates carry no accuracy claim.
+
+`watchpost/cot.py` provides `board_cot_payload(board, imported_records=...)`
+and `count_imported_records(root)` for this payload. Existing export, import
+and CLI output are unchanged.
+
+`tools/demo_data.py` seeds the `cot` feed row in `feeds/feeds.txt` and writes a
+fresh `cot` health line in `data/health/cot.jsonl` at the demo timestamp, so
+the new default feed does not turn PIR feed health `UNKNOWN`. It also seeds
+`feeds/pirs.json`, `feeds/admiralty.csv`, `feeds/principals.csv`,
+`feeds/rtb_catalog.csv` and `feeds/mcc_rules.csv` from the repository seed
+files when absent.
+
+The GEOSPATIAL UI view will read `board["cot"]`. `board["cot"]` is
+operator-only board data and never appears in `wall.json` or `wall.html`.
 
 ## CLI
 
@@ -214,8 +265,9 @@ Import prints one summary line with parsed, new and duplicate counts.
 
 Deferred from this slice:
 
-- Map UI integration: PMTiles and MapLibre basemap, range-ring rendering and
-  wall map markers.
+- Map UI integration in the GEOSPATIAL view: PMTiles and MapLibre basemap,
+  range-ring rendering and wall map markers. The board payload keys are ready
+  for the view to read.
 - CoT protobuf (TAK Protocol v1), TAK Server, mesh multicast transport and
   live ATAK streaming.
 - SALUTE field-report validation helper.
