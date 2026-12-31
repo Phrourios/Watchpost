@@ -75,7 +75,7 @@ Open `http://127.0.0.1:8470`. Full setup, timer and kiosk notes: [INSTALL.md](IN
 
 Screenshots use the offline demo data from `tools/demo_data.py`.
 
-The next pass adds the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views.
+The board also renders the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views.
 
 ## Data and functions
 
@@ -100,7 +100,7 @@ The next pass adds the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views.
 - Geospatial and CoT: standard-library offline UTM, MGRS, Plus Codes, haversine, azimuth and bounding box helpers, plus CoT 2.0 XML export and import (`watchpost/geo.py`, `watchpost/cot.py`, `tools/cot.py export|import`, `docs/COT.md`); imported CoT events carry `priv: true` and stay out of wall mode
 - Footprint What-If: scenario JSON under `feeds/footprint_scenarios/` and `SIMULATED` bridge-removal deltas over the Footprint report, with no probability or accuracy claim (`watchpost/footprint_whatif.py`, `tools/footprint_whatif.py`, `docs/FOOTPRINT-WHATIF.md`)
 - Offline map and range rings: self-contained offline SVG or HTML map from `data/board.json` with monitored locations, assets and public geolocated items, range rings in km and UTM, MGRS and Plus Code center labels, with no PMTiles or MapLibre basemap (`watchpost/mapview.py`, `tools/map.py`, `docs/MAP.md`)
-- Next-pass payload wiring: `board.pir`, the sanitized `board.footprint` report with bridges and lenses, and the `board.cot` export summary; wall payloads exclude all three and keep excluding `board.sef`, and `feeds/feeds.txt` seeds a `cot` feed row so `tools/cot.py import --source cot` works by default while the source must still be a configured feed id
+- Board payload wiring: `board.pir`, the sanitized `board.footprint` report with bridges and lenses, and the `board.cot` export summary; wall payloads exclude all three and keep excluding `board.sef`, and `feeds/feeds.txt` seeds a `cot` feed row so `tools/cot.py import --source cot` works by default while the source must still be a configured feed id
 - Federated sharing: sanitized allowlisted bundles with checksum or optional HMAC, a validated quarantine inbox and a CLI (`tools/federation.py`); imported bundles never merge into events automatically
 - Peer key registry with generated, imported, rotated and revoked shared keys, key-id bundle verification and a redacted status view (`docs/FEDERATION-KEYS.md`)
 - HTTP bundle push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`tools/federation_sync.py`, `docs/FEDERATION-TRANSPORT.md`); records stay in the quarantine inbox
@@ -111,7 +111,7 @@ The next pass adds the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views.
 - CVE and asset enrichment: cached EPSS scores and Exploit-DB availability for every CVE in the store, plus optional Shodan, GreyNoise and HIBP lookups of declared IPs and domains behind environment keys; the ENRICH view (`tools/enrich.py`, `docs/ENRICH.md`)
 - Read-only query API for the Hits view, asset reports and text search over the board (`/api/v1/query`, `/api/v1/assets/<id>`, `/api/v1/hits`) and the `bin/watchpost` CLI that wraps them: `query`, `asset`, `hits`, local board or remote API with Basic auth from the environment (`docs/QUERY-API.md`)
 - Engagement journal with ATT&CK technique tagging and a detection backtest that keeps score and says plainly "would have missed this" (`tools/engagement.py`, `docs/ENGAGEMENTS.md`)
-- Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest, Engagement and Federation views (inbox, keys and peer status)
+- Assets view with dependency map, asset cards, matched intelligence and the impact chain; Consequence view for attack paths, compound incidents, What-If comparisons and recovery planning; Memory, Backtest, Engagement and Federation views (inbox, keys and peer status); PIR / I&W, FOOTPRINT and GEOSPATIAL views
 - Timeline, 14-day trends, actors, feed health, service status, archive and wall mode
 - Collectors append raw JSONL and health lines; `board.py` upserts the normalized store and rebuilds the payloads and pages
 - Wall and kiosk payloads are built from an allowlist; private items and internal fields never enter them
@@ -149,7 +149,7 @@ The next pass adds the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views.
 
 ## Status
 
-Pre-1.0. Stage 0 core with SEF 1.0 ingest and geospatial and CoT helpers, Stage 1 asset graph with PACE failover, Stage 2 correlation with the PIR and I&W engine, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling and downtime costs, PACE failover in What-If and recovery, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor, CVE and asset enrichment, and the Digital Footprint core with five adversary lenses. The next pass adds `board.pir`, `board.footprint` and `board.cot` payload wiring, the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views, Footprint What-If and the offline map with range rings; wall payloads exclude SEF, PIR, Footprint and CoT data. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
+Pre-1.0. Stage 0 core with SEF 1.0 ingest and geospatial and CoT helpers, Stage 1 asset graph with PACE failover, Stage 2 correlation with the PIR and I&W engine, Stage 3 consequence engine, Stage 4 What-If, recovery planning with repair-crew scheduling and downtime costs, PACE failover in What-If and recovery, spread over time and ranked interventions, Stage 5 Operational Memory with spread predictions, historical backtesting and calibration bins, and Stage 6 federation with a peer key registry and HTTP transport are shipped, plus context-aware hits matching, webhook push notifications, the engagement journal with detection backtest, the OPSEC exposure monitor, the local verify monitor, CVE and asset enrichment, and the Digital Footprint core with five adversary lenses. The board carries `board.pir`, `board.footprint` and `board.cot` payloads, and the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views, Footprint What-If and the offline map with range rings are included; wall payloads exclude SEF, PIR, Footprint and CoT data. No accuracy claim is made and no probability calibration model exists. See `ROADMAP.md` and the docs above.
 
 Publication name check (2026-12-23): no `Phrourios/Watchpost` GitHub repository existed. The PyPI name `watchpost` is used by an unrelated project, so Watchpost does not publish a PyPI package under that name.
 

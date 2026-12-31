@@ -9,7 +9,7 @@ ordering in `docs/ARCHITECTURE.md` section 7, not the phase 0 contracts.
 | 1 | Living Asset Graph: accurate model of assets, relationships, services and dependencies; import existing inventory | Core shipped (2026-12-23): CSV inventory, importer, graph queries, impact and SPOFs; plus optional PACE failover columns in `feeds/dependencies.csv` with `SIMULATED` failover timelines in What-If and recovery (`docs/PACE.md`, 2026-12-30) |
 | 2 | Intelligence Correlation: match external intelligence against monitored assets with provenance and confidence | Core shipped (2026-12-23): deterministic rules, evidence, confidence, Assets view; plus PIR and I&W engine over `feeds/pirs.json` and `feeds/admiralty.csv` with Admiralty grades, YES/NO/UNKNOWN answers, silence alerts, cross-domain elevation and disagreement cards (`docs/PIR.md`, 2026-12-30) |
 | 3 | Consequence Engine: dependency failures, attack paths, compound incidents | Core shipped (2026-12-23): dependency impact, SPOFs, modeled attack paths over `feeds/access.csv`, compound incidents with basis pairs; deeper attack simulation still research |
-| 4 | What-If Laboratory: scenario creation, intervention comparison, recovery planning | Core shipped (2026-12-23): scenario JSON, prevent/protect interventions, reduction comparison, CLI, Consequence view, and deterministic recovery planning over `feeds/recovery.csv` (asset-hours, downtime timeline, restore timing; see `docs/RECOVERY.md`); spread over time over `feeds/access.csv` with hour-by-hour 72-hour SIMULATED timeline (`docs/SPREAD.md`, 2026-12-27), ranked intervention search over the spread model with a responder budget and delay reward (`docs/SPREAD.md`, 2026-12-27), deterministic repair-crew scheduling with a crew limit, per-asset schedule and makespan against unlimited crews (`docs/RECOVERY.md`, 2026-12-28), and deterministic downtime cost arithmetic from optional `feeds/costs.csv` reported per currency with unknown assets listed (`docs/RECOVERY.md`, 2026-12-30); Footprint What-If scenario JSON under `feeds/footprint_scenarios/` with `SIMULATED` bridge-removal deltas over the Footprint report (`docs/FOOTPRINT-WHATIF.md`, next pass). Probability still not modeled |
+| 4 | What-If Laboratory: scenario creation, intervention comparison, recovery planning | Core shipped (2026-12-23): scenario JSON, prevent/protect interventions, reduction comparison, CLI, Consequence view, and deterministic recovery planning over `feeds/recovery.csv` (asset-hours, downtime timeline, restore timing; see `docs/RECOVERY.md`); spread over time over `feeds/access.csv` with hour-by-hour 72-hour SIMULATED timeline (`docs/SPREAD.md`, 2026-12-27), ranked intervention search over the spread model with a responder budget and delay reward (`docs/SPREAD.md`, 2026-12-27), deterministic repair-crew scheduling with a crew limit, per-asset schedule and makespan against unlimited crews (`docs/RECOVERY.md`, 2026-12-28), and deterministic downtime cost arithmetic from optional `feeds/costs.csv` reported per currency with unknown assets listed (`docs/RECOVERY.md`, 2026-12-30); Footprint What-If scenario JSON under `feeds/footprint_scenarios/` with `SIMULATED` bridge-removal deltas over the Footprint report (`docs/FOOTPRINT-WHATIF.md`, 2026-12-30). Probability still not modeled |
 | 5 | Operational Memory: compare simulations with outcomes and validate the model | Core shipped (2026-12-23): prediction snapshots, recorded outcomes, comparison, correction proposals and validation guard (`docs/MEMORY.md`); historical backtesting with no-lookahead replay, review-only corrections and deterministic calibration bins (`docs/BACKTEST.md`), and spread predictions snapshotted from board spread results and compared in backtests with null confidence (`docs/MEMORY.md`, `docs/BACKTEST.md`, 2026-12-28). No accuracy claim; probability and time calibration still not modeled |
 | 6 | Federated Watchpost: privacy-preserving, user-controlled sharing | Core shipped (2026-12-23): allowlisted sanitized bundle export, checksum and optional HMAC, validated import into a quarantine inbox, Federation view (`docs/FEDERATION.md`); peer key registry with rotation and local revocation, key-id bundle verification (`docs/FEDERATION-KEYS.md`); HTTP push and pull between configured peers with per-peer bearer tokens and a loopback inbox endpoint (`docs/FEDERATION-TRANSPORT.md`); signed local push and pull schedule with key-ring verification and a timer example (`docs/FEDERATION-SCHEDULE.md`). Design note covers discovery, key distribution, schedule and asymmetric signatures. No peer discovery, automatic key distribution or asymmetric signatures |
 
@@ -54,11 +54,11 @@ Status 2026-12-30: items 1 to 4 shipped in PRs #23 to #26; item 5 remains open.
 Deeper attack simulation (Stage 3), probability calibration and time calibration (Stages 4 and 5)
 stay research until a slice has evidence and tests.
 
-## Next pass, 2026-12-30
+## Shipped work, 2026-12-30
 
-Dated review after the five Phase 1 slices merged in PRs #27-#31. All work is
-offline and deterministic, standard library only, with offline tests and no
-accuracy or probability claim.
+Dated review after the five Phase 1 slices merged in PRs #27-#31 and the
+next-pass work merged in PRs #32-#36. All work is offline and deterministic,
+standard library only, with offline tests and no accuracy or probability claim.
 
 Phase 1 slices:
 
@@ -87,7 +87,7 @@ Phase 1 slices:
    `watchpost/cot.py` and `tools/cot.py export|import` convert between board
    data and CoT 2.0 XML (`docs/COT.md`).
 
-Next-pass work landing in parallel:
+Next-pass work shipped in PRs #32-#36:
 
 - Board payload wiring for `board.pir`, the sanitized `board.footprint` report
   with bridges and lenses, and the `board.cot` export summary. Wall payloads

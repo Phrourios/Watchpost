@@ -233,7 +233,7 @@ python3 tools/pir.py report --root . --now 2026-12-23T12:00:00Z
 python3 tools/pir.py evaluate --root . --json
 ```
 
-The next pass adds the report as `board.pir` and renders it in the PIR / I&W
+The board carries the report as `board.pir` and renders it in the PIR / I&W
 view. The output makes no accuracy or probability claim. See `docs/PIR.md` for
 the schema, indicator kinds, Admiralty lookup order and evaluation rules.
 
@@ -274,8 +274,8 @@ python3 tools/footprint.py import-purchases --root . --file statement.csv
 ```
 
 `report` and `lenses` show local values; `summary` prints only the allowlisted
-shareable summary. The next pass adds the sanitized report as `board.footprint`
-and the FOOTPRINT view. Footprint What-If scenarios live in
+shareable summary. The board carries the sanitized report as `board.footprint`
+and renders it in the FOOTPRINT view. Footprint What-If scenarios live in
 `feeds/footprint_scenarios/`; `tools/footprint_whatif.py` reports `SIMULATED`
 bridge-removal deltas over the Footprint report with no probability or accuracy
 claim. See `docs/FOOTPRINT.md` and `docs/FOOTPRINT-WHATIF.md`.
@@ -286,8 +286,8 @@ claim. See `docs/FOOTPRINT.md` and `docs/FOOTPRINT-WHATIF.md`.
 Plus Codes, haversine distance, azimuth and bounding boxes. `tools/cot.py`
 exports CoT 2.0 XML from `data/board.json` and imports CoT XML into
 `data/raw/cot.jsonl`. The import `--source` must be a feed id configured in
-`feeds/feeds.txt`; the next pass seeds a `cot` row so `--source cot` works by
-default:
+`feeds/feeds.txt`; the repository seeds a `cot` row so `--source cot` works
+by default:
 
 ```
 cot	COT INGEST	rss	https://example.invalid/cot.xml	60
@@ -302,11 +302,11 @@ python3 tools/cot.py import --input - --source cot --run-id run-1 --fetched-at 2
 ```
 
 Imported CoT events are stored with `priv: true` and never enter wall mode;
-export reads only public items and never writes private fields. The next pass
-adds the export summary as `board.cot`, the GEOSPATIAL AND COT view and an
-offline map: `watchpost/mapview.py` and `tools/map.py` render a self-contained
-SVG or HTML map from `data/board.json` with monitored locations, assets and
-public geolocated items, range rings in km and UTM, MGRS and Plus Code center
+export reads only public items and never writes private fields. The board
+carries the export summary as `board.cot`, and the GEOSPATIAL AND COT view and
+an offline map are included: `watchpost/mapview.py` and `tools/map.py` render a
+self-contained SVG or HTML map from `data/board.json` with monitored locations,
+assets and public geolocated items, range rings in km and UTM, MGRS and Plus Code center
 labels, with no PMTiles or MapLibre basemap. Build the board with `board.py`
 first and see `docs/MAP.md` for the map command line. See `docs/COT.md` for
 CoT export and import rules and limits.
@@ -579,9 +579,9 @@ Stage 3 consequence engine, Stage 4 What-If and recovery planning with downtime
 costs, PACE failover, spread over time and ranked interventions, Stage 5
 Operational Memory with historical backtesting, calibration bins and the spread
 calibration report, and Stage 6 federation with peer keys and HTTP transport.
-The Digital Footprint core ships with five adversary lenses; the next pass adds
-the PIR / I&W, FOOTPRINT and GEOSPATIAL AND COT views, board payload wiring,
-Footprint What-If and the offline map. See `docs/FOOTPRINT.md`, `docs/PIR.md`,
+The Digital Footprint core ships with five adversary lenses, the PIR / I&W,
+FOOTPRINT and GEOSPATIAL AND COT views, board payload wiring, Footprint What-If
+and the offline map. See `docs/FOOTPRINT.md`, `docs/PIR.md`,
 `docs/SEF.md`, `docs/PACE.md`, `docs/COT.md`, `docs/FOOTPRINT-WHATIF.md` and
 `docs/MAP.md`. Generated files (`data/`, `web/index.html`, `web/wall.html`) are
 ignored by git; never commit them.
