@@ -14,11 +14,22 @@ from .consequence import assess as assess_consequences
 from .consequence import summary as consequence_summary
 from .config import Config, load_config
 from .correlate import correlate
+from .cot import board_cot_payload, count_imported_records
 from .enrich import enrich_report
 from .engagement import load_engagements, score_engagements
 from .exposure import exposure_report
 from .federation import inbox_report as federation_inbox_report
 from .federation_keys import status_report as federation_status_report
+from .footprint import (
+    FOOTPRINT_API,
+    FOOTPRINT_CAVEAT,
+    LENSES,
+    NODE_KINDS,
+    build_graph as build_footprint_graph,
+    build_report as build_footprint_report,
+    evaluate_lenses,
+    shareable_summary as footprint_shareable_summary,
+)
 from .hits import build_hits
 from .incidents import compound_incidents
 from .incidents import summary as incident_summary
@@ -27,6 +38,7 @@ from .memory import load_predictions
 from .memory import report as memory_report
 from .memory import snapshot_board as snapshot_memory
 from .normalize import normalize_record
+from .pir import empty_pir_report, pir_report
 from .providers import providers_report
 from .recovery import DEFAULT_CREWS, load_costs, load_recovery, recovery_plan, validate_crews
 from .schema import SchemaError, validate_event
@@ -501,6 +513,72 @@ def _preserve_prediction_recorded_at(root: Path, prior: dict[str, dict]) -> None
     write_text_atomic(root / "data" / "memory" / "predictions.jsonl", text)
 
 
+def _pir_payload(root: Path, generated: str, board: dict) -> dict:
+    if not (root / "feeds" / "pirs.json").exists():
+        return empty_pir_report(generated)
+    report = pir_report(root, now=generated, board=board)
+    report["present"] = True
+    return report
+
+
+def _empty_footprint_payload(generated: str) -> dict:
+    graph = build_footprint_graph({})
+    lenses = evaluate_lenses(graph, [], {}, {})
+    summary = {
+        "principals": 0,
+        "compartments": 0,
+        "nodes": 0,
+        "edges": 0,
+        "nodes_by_kind": {kind: 0 for kind in NODE_KINDS},
+        "findings": 0,
+        "bridges": 0,
+        "bridge_by_subtype": {},
+        "mobile_contacts": 0,
+        "mobile_catalog_matches": 0,
+        "mobile_background_repeats": 0,
+        "purchase_rows": 0,
+        "purchase_observations": 0,
+        "purchase_travel_windows": 0,
+        "purchase_cadences": 0,
+        "purchase_security_stack": 0,
+        "lens_observations": 0,
+        "lens_by_id": {lens["id"]: 0 for lens in LENSES},
+    }
+    shareable = footprint_shareable_summary({
+        "generated_at": generated,
+        "summary": summary,
+        "mobile": {},
+    })
+    return {
+        "present": False,
+        "api": FOOTPRINT_API,
+        "generated_at": generated,
+        "caveat": FOOTPRINT_CAVEAT,
+        "summary": summary,
+        "shareable": shareable,
+        "principals": [],
+        "bridges": [],
+        "lenses": lenses,
+    }
+
+
+def _footprint_payload(root: Path, generated: str) -> dict:
+    if not (root / "feeds" / "principals.csv").exists():
+        return _empty_footprint_payload(generated)
+    report = build_footprint_report(root, now=generated)
+    return {
+        "present": True,
+        "api": report["api"],
+        "generated_at": report["generated_at"],
+        "caveat": report["caveat"],
+        "summary": report["summary"],
+        "shareable": report["shareable"],
+        "principals": report["principals"],
+        "bridges": report["bridges"],
+        "lenses": report["lenses"],
+    }
+
+
 def build(
     root: str | os.PathLike = ".", now: str | None = None, crews: int | None = None
 ) -> dict:
@@ -697,6 +775,11 @@ def build(
     engagement_results, engagement_summary_payload = score_engagements(engagements, board)
     board["engagements"] = engagement_results
     board["engagement_summary"] = engagement_summary_payload
+    board["pir"] = _pir_payload(root, generated, board)
+    board["footprint"] = _footprint_payload(root, generated)
+    board["cot"] = board_cot_payload(
+        board, imported_records=count_imported_records(root)
+    )
     wall = wall_payload(board, events, now_dt)
 
     write_json_atomic(root / "data" / "board.json", board)

@@ -432,6 +432,39 @@ python3 tools/pir.py report --root . --now 2026-12-23T12:00:00Z
 python3 tools/pir.py evaluate --root . --json
 ```
 
+## Board payload and demo seeds
+
+`python3 board.py` always writes `board["pir"]` as an object. Payload keys are
+`present`, `api`, `checked_at`, `board_generated_at`, `summary`, `pirs`,
+`elevations`, `alerts`, `disagreements` and `caveat`. `summary` has keys
+`pirs`, `yes`, `no`, `unknown`, `indicators`, `indicators_yes`,
+`indicators_no`, `indicators_unknown`, `elevations`, `alerts` and
+`disagreements`.
+
+- When `feeds/pirs.json` exists and is valid, `board["pir"]` is the full
+  `pir_report(root, now=generated, board=board)` report plus `"present": true`.
+  The report evaluates the board being built in that run, not the previous
+  `data/board.json`. `pir_report(root, now=None, board=None)` accepts a board
+  object and validates it with the same required keys, types and
+  `generated_at` timestamp rule as the stored board file. Without `board`, the
+  CLI reads `data/board.json` as before.
+- When `feeds/pirs.json` is missing, the build succeeds and `board["pir"]` is a
+  clean empty report: `"present": false`, `api` `watchpost-pir/1`,
+  `checked_at` and `board_generated_at` equal to the build `generated_at`,
+  every summary counter zero, empty `pirs`, `elevations`, `alerts` and
+  `disagreements` lists, and `PIR_CAVEAT`.
+- When `feeds/pirs.json` exists but is invalid, the build fails with the clear
+  `PirError` message. The build does not hide a PIR configuration error.
+
+`tools/demo_data.py` seeds `feeds/pirs.json` and `feeds/admiralty.csv` into a
+temp demo root from the repository seed files when those files are absent, so
+the demo board matches the repository seeds. It also writes a fresh `cot` feed
+health line in `data/health/cot.jsonl` at the demo timestamp, so the default
+`cot` feed does not turn feed health PIRs `UNKNOWN`.
+
+The PIR / I&W UI view will read `board["pir"]`. The wall payload never contains
+`pir` keys or data.
+
 ## Limits and assumptions
 
 - The engine reads stored Watchpost data only. It does not collect, probe,

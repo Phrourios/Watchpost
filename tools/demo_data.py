@@ -70,6 +70,7 @@ kev\tCISA KEV\tkev\thttps://www.cisa.gov/sites/default/files/feeds/known_exploit
 board\tUNDERGROUND BOARD\trss\thttps://example.invalid/board.xml\t10
 adv\tVENDOR ADVISORIES\trss\thttps://example.invalid/adv.xml\t120
 inbox\tRAW INBOX\trss\thttps://example.invalid/inbox.xml\t5
+cot\tCOT INGEST\trss\thttps://example.invalid/cot.xml\t60
 """
 
 SEED_CHECKS = """# Watchpost service checks: id, name, probe (HTTP|HTTPS|TCP), target, interval_min
@@ -619,6 +620,12 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
         path = feeds_dir / name
         if not path.exists():
             write_text_atomic(path, text)
+    for name in ("pirs.json", "admiralty.csv", "principals.csv",
+                 "rtb_catalog.csv", "mcc_rules.csv"):
+        path = feeds_dir / name
+        if not path.exists():
+            write_text_atomic(
+                path, (ROOT / "feeds" / name).read_text(encoding="utf-8"))
     scenarios_dir = feeds_dir / "scenarios"
     scenarios_dir.mkdir(parents=True, exist_ok=True)
     for name, text in SEED_SCENARIOS.items():
@@ -754,6 +761,10 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
                       "".join(_line(h) for h in rss_health))
     write_text_atomic(root / "data" / "health" / "kev.jsonl",
                       "".join(_line(h) for h in kev_health))
+    cot_line = _health("cot", "cot", run_id, now, True, "ok", 60)
+    cot_line["duration_ms"] = 40 + (seed % 7)
+    write_text_atomic(root / "data" / "health" / "cot.jsonl",
+                      _line(cot_line))
 
     # Checks health: three samples per target, one DOWN at the end for mail-relay.
     check_rows = [
@@ -782,7 +793,8 @@ def generate(root: Path, now: datetime, seed: int = 1) -> dict:
     _seed_verify(root, now)
     _seed_enrich(root, now)
 
-    return {"raw": len(rss_lines) + len(kev_lines), "health": len(rss_health) + len(kev_health) + len(check_lines),
+    return {"raw": len(rss_lines) + len(kev_lines),
+            "health": len(rss_health) + len(kev_health) + len(check_lines) + 1,
             "sentinel": SENTINEL, "assets": len(SEED_ASSETS.splitlines()) - 1,
             "asset_sentinel": ASSET_SENTINEL, "engagements": 1,
             "exposure_snapshots": 2, "verify_runs": 2, "enrich_cves": 4}

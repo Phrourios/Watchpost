@@ -9,6 +9,7 @@ collector records with provenance. No network access is used anywhere here.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -31,6 +32,12 @@ COT_ASSET_HOW = "h-e"
 COT_DOMAIN = "geo"
 COT_CATEGORY = "scene"
 COT_CONFIDENCE = 0.5
+COT_BOARD_API = "watchpost-cot/1"
+COT_BOARD_CAVEAT = (
+    "Deterministic CoT 2.0 export summary from stored board data. "
+    "Private items and private locations are excluded. Coordinates carry "
+    "no accuracy claim."
+)
 
 MAX_IMPORT_BYTES = 2_000_000
 MAX_EVENTS = 10_000
@@ -155,6 +162,13 @@ def _location_map(board: Mapping) -> dict[str, tuple[float, float]]:
     return result
 
 
+def _classification_label(item: Mapping) -> str:
+    label = item.get("classification")
+    if label not in ("OBSERVED", "CORRELATED", "INFERRED", "SIMULATED"):
+        return "OBSERVED"
+    return label
+
+
 def _item_record(item: Mapping, domains, categories) -> _Outgoing | None:
     if item.get("priv") is not False:
         return None
@@ -181,9 +195,7 @@ def _item_record(item: Mapping, domains, categories) -> _Outgoing | None:
         stale = _stale_time(time_text)
     except CotError:
         return None
-    label = item.get("classification")
-    if label not in ("OBSERVED", "CORRELATED", "INFERRED", "SIMULATED"):
-        label = "OBSERVED"
+    label = _classification_label(item)
     src = _clean(item.get("src"))
     title = _clean(item.get("title"), MAX_TITLE_LEN)
     remarks = (
@@ -239,6 +251,115 @@ def _asset_record(asset: Mapping, locations, generated: str) -> _Outgoing | None
         lon=lon,
         callsign=name or _clean(ident),
         remarks=remarks,
+    )
+
+
+def _public_item_row(item: Mapping, record: _Outgoing) -> dict:
+    ident = item.get("id")
+    return {
+        "uid": record.uid,
+        "id": ident if isinstance(ident, str) else "",
+        "src": _clean(item.get("src")),
+        "dom": _clean(item.get("dom")),
+        "cat": _clean(item.get("cat")),
+        "title": _clean(item.get("title"), MAX_TITLE_LEN),
+        "time": record.time,
+        "lat": record.lat,
+        "lon": record.lon,
+        "classification": _classification_label(item),
+    }
+
+
+def _valid_latlon_pair(value) -> bool:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return False
+    try:
+        validate_latlon(value[0], value[1])
+    except GeoError:
+        return False
+    return True
+
+
+def _item_export_rows(raw_items, domains, categories):
+    item_rows = []
+    public_rows = []
+    private_skipped = 0
+    without_coords = 0
+    for item in raw_items:
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("priv") is not False:
+            private_skipped += 1
+            continue
+        record = _item_record(item, domains, categories)
+        if record is None:
+            if not _valid_latlon_pair(item.get("ll")):
+                without_coords += 1
+            continue
+        item_rows.append(record)
+        public_rows.append(_public_item_row(item, record))
+    paired = sorted(
+        zip(item_rows, public_rows),
+        key=lambda pair: (pair[0].time, pair[0].uid),
+    )
+    return (
+        [pair[0] for pair in paired],
+        [pair[1] for pair in paired],
+        private_skipped,
+        without_coords,
+    )
+
+
+def _asset_row(record: _Outgoing, asset: Mapping, location: str,
+               lat: float, lon: float) -> dict:
+    ident = asset.get("id")
+    return {
+        "uid": record.uid,
+        "asset_id": ident if isinstance(ident, str) else "",
+        "name": _clean(asset.get("name")),
+        "kind": _clean(asset.get("kind")),
+        "criticality": asset.get("criticality"),
+        "location": location,
+        "lat": lat,
+        "lon": lon,
+    }
+
+
+def _asset_export_rows(board, raw_assets):
+    locations = _location_map(board)
+    generated = None
+    asset_rows = []
+    asset_details = []
+    without_location = 0
+    for asset in raw_assets:
+        if not isinstance(asset, Mapping):
+            continue
+        if asset.get("priv") is True:
+            continue
+        location = _clean(asset.get("location"))
+        if location not in locations:
+            without_location += 1
+            continue
+        if generated is None:
+            raw_generated = board.get("generated_at")
+            if not isinstance(raw_generated, str) or not raw_generated.strip():
+                raise CotError("board generated_at is missing or invalid")
+            try:
+                generated = _cot_time_from_normalized(raw_generated)
+            except SchemaError:
+                raise CotError("board generated_at is missing or invalid") from None
+        record = _asset_record(asset, locations, generated)
+        if record is not None:
+            asset_rows.append(record)
+            lat, lon = locations[location]
+            asset_details.append(
+                _asset_row(record, asset, location, lat, lon)
+            )
+    paired = sorted(zip(asset_rows, asset_details), key=lambda pair: pair[0].uid)
+    return (
+        [pair[0] for pair in paired],
+        [pair[1] for pair in paired],
+        without_location,
     )
 
 
@@ -303,14 +424,9 @@ def board_to_cot(
             raw_items = []
         if not isinstance(raw_items, list):
             raise CotError("board items must be a list")
-        item_rows = []
-        for item in raw_items:
-            if not isinstance(item, Mapping):
-                continue
-            record = _item_record(item, domains, categories)
-            if record is not None:
-                item_rows.append(record)
-        item_rows.sort(key=lambda row: (row.time, row.uid))
+        item_rows, _rows, _skipped, _no_coords = _item_export_rows(
+            raw_items, domains, categories
+        )
         outgoing.extend(item_rows)
 
     if include_assets:
@@ -319,28 +435,7 @@ def board_to_cot(
             raw_assets = []
         if not isinstance(raw_assets, list):
             raise CotError("board assets must be a list")
-        locations = _location_map(board)
-        generated = None
-        asset_rows = []
-        for asset in raw_assets:
-            if not isinstance(asset, Mapping):
-                continue
-            if asset.get("priv") is True:
-                continue
-            if _clean(asset.get("location")) not in locations:
-                continue
-            if generated is None:
-                raw_generated = board.get("generated_at")
-                if not isinstance(raw_generated, str) or not raw_generated.strip():
-                    raise CotError("board generated_at is missing or invalid")
-                try:
-                    generated = _cot_time_from_normalized(raw_generated)
-                except SchemaError:
-                    raise CotError("board generated_at is missing or invalid") from None
-            record = _asset_record(asset, locations, generated)
-            if record is not None:
-                asset_rows.append(record)
-        asset_rows.sort(key=lambda row: row.uid)
+        asset_rows, _rows, _no_location = _asset_export_rows(board, raw_assets)
         outgoing.extend(asset_rows)
 
     return [ET.tostring(_event_element(record), encoding="unicode") for record in outgoing]
@@ -624,6 +719,77 @@ def import_cot(
     }
 
 
+def count_imported_records(root) -> int:
+    """Count valid JSON object lines in data/raw/cot.jsonl; missing file is 0."""
+    path = Path(root) / "data" / "raw" / "cot.jsonl"
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read().splitlines()
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return 0
+    count = 0
+    for raw in lines:
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(obj, dict):
+            count += 1
+    return count
+
+
+def board_cot_payload(board, *, imported_records: int = 0) -> dict:
+    """Build the operator-only CoT summary embedded in board.json."""
+    if not isinstance(board, Mapping):
+        raise CotError("board must be a JSON object")
+    raw_items = board.get("items", [])
+    if raw_items is None:
+        raw_items = []
+    if not isinstance(raw_items, list):
+        raise CotError("board items must be a list")
+    raw_assets = board.get("assets", [])
+    if raw_assets is None:
+        raw_assets = []
+    if not isinstance(raw_assets, list):
+        raise CotError("board assets must be a list")
+    _item_rows, public_items, private_skipped, without_coords = _item_export_rows(
+        raw_items, None, None
+    )
+    _asset_rows, assets, without_location = _asset_export_rows(board, raw_assets)
+    feeds = board.get("feeds", [])
+    source_configured = False
+    if isinstance(feeds, list):
+        source_configured = any(
+            isinstance(row, Mapping) and row.get("id") == "cot"
+            for row in feeds
+        )
+    raw_generated = board.get("generated_at")
+    generated_at = raw_generated if isinstance(raw_generated, str) else ""
+    imported = imported_records
+    if isinstance(imported, bool) or not isinstance(imported, int) or imported < 0:
+        imported = 0
+    return {
+        "present": True,
+        "api": COT_BOARD_API,
+        "generated_at": generated_at,
+        "exportable_items": len(public_items),
+        "exportable_assets": len(assets),
+        "private_items_skipped": private_skipped,
+        "items_without_coords": without_coords,
+        "assets_without_location": without_location,
+        "imported_records": imported,
+        "source_configured": source_configured,
+        "source_id": "cot",
+        "assets": assets,
+        "public_items": public_items,
+        "caveat": COT_BOARD_CAVEAT,
+    }
+
+
 __all__ = [
     "CotError",
     "CotPoint",
@@ -635,10 +801,14 @@ __all__ = [
     "COT_ITEM_HOW",
     "COT_ASSET_HOW",
     "COT_STALE_HOURS",
+    "COT_BOARD_API",
+    "COT_BOARD_CAVEAT",
     "MAX_IMPORT_BYTES",
     "parse_cot_xml",
     "to_raw_record",
     "import_cot",
     "board_to_cot",
+    "board_cot_payload",
+    "count_imported_records",
     "render_cot",
 ]

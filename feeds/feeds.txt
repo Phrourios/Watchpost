@@ -7,3 +7,4 @@ kev	CISA KEV	kev	https://www.cisa.gov/sites/default/files/feeds/known_exploited_
 board	UNDERGROUND BOARD	rss	https://example.invalid/board.xml	10
 adv	VENDOR ADVISORIES	rss	https://example.invalid/adv.xml	120
 inbox	RAW INBOX	rss	https://example.invalid/inbox.xml	5
+cot	COT INGEST	rss	https://example.invalid/cot.xml	60
