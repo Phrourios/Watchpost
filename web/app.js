@@ -3792,6 +3792,944 @@ function viewEnrich(v){
       : [el("div", { class: "exp-none", text: "NO PROVIDER LOOKUPS YET // RUN python3 tools/enrich.py providers --all-subjects" })]))));
 }
 
+/* ---------------- PIR and I&W ---------------- */
+function normPirStatus(v){
+  const s = strOr(v, "").trim().toUpperCase();
+  return s === "YES" || s === "NO" || s === "UNKNOWN" ? s : "UNKNOWN";
+}
+function normPirClass(v){
+  const s = strOr(v, "").trim().toUpperCase();
+  return ["OBSERVED", "CORRELATED", "INFERRED", "SIMULATED"].includes(s) ? s : "INFERRED";
+}
+function normPirGrade(raw){
+  const g = isObj(raw) ? raw : {};
+  const rel = strOr(g.reliability, "").trim().toUpperCase();
+  const cred = strOr(g.credibility, "").trim();
+  const relOk = ["A", "B", "C", "D", "E", "F"].includes(rel);
+  const credOk = ["1", "2", "3", "4", "5", "6"].includes(cred);
+  const label = strOr(g.label, "").trim() || ((relOk && credOk) ? rel + cred : "F6");
+  return {
+    label: label.slice(0, 16),
+    reliability: relOk ? rel : "F",
+    credibility: credOk ? cred : "6",
+    graded: g.graded === true,
+    note: strOr(g.note, ""),
+  };
+}
+function normPirEvidence(raw){
+  if (!isObj(raw)) return null;
+  const type = strOr(raw.type, ""), id = strOr(raw.id, "");
+  const detail = strOr(raw.detail, "");
+  if (!type && !id && !detail) return null;
+  return {
+    type, id,
+    source: strOr(raw.source, ""),
+    collector: strOr(raw.collector, ""),
+    grade: normPirGrade(raw.grade),
+    ts: strOr(raw.ts, ""),
+    detail,
+    target: strOr(raw.target, ""),
+  };
+}
+function normPirGap(raw){
+  if (!isObj(raw)) return null;
+  const source = strOr(raw.source, ""), reason = strOr(raw.reason, "");
+  const detail = strOr(raw.detail, "");
+  if (!source && !reason && !detail) return null;
+  return {
+    source,
+    collector: strOr(raw.collector, ""),
+    state: strOr(raw.state, ""),
+    reason,
+    last_seen: strOr(raw.last_seen, ""),
+    age_min: nullableInt(raw.age_min),
+    threshold_min: nullableInt(raw.threshold_min),
+    detail,
+  };
+}
+function normPirIndicator(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  return {
+    id,
+    title: strOr(raw.title, ""),
+    kind: strOr(raw.kind, ""),
+    domain: strOr(raw.domain, ""),
+    status: normPirStatus(raw.status),
+    classification: normPirClass(raw.classification),
+    grade: normPirGrade(raw.grade),
+    detail: strOr(raw.detail, ""),
+    requires: strList(raw.requires),
+    evidence: (Array.isArray(raw.evidence) ? raw.evidence : []).map(normPirEvidence).filter(Boolean),
+    evidence_at: strOr(raw.evidence_at, ""),
+    collection_gaps: (Array.isArray(raw.collection_gaps) ? raw.collection_gaps : []).map(normPirGap).filter(Boolean),
+  };
+}
+function normPirSir(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  return {
+    id,
+    title: strOr(raw.title, ""),
+    question: strOr(raw.question, ""),
+    status: normPirStatus(raw.status),
+    classification: normPirClass(raw.classification),
+    grade: normPirGrade(raw.grade),
+    indicators: (Array.isArray(raw.indicators) ? raw.indicators : []).map(normPirIndicator).filter(Boolean),
+  };
+}
+function normPir(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  return {
+    id,
+    priority: clampInt(raw.priority, 1, 99, 99),
+    title: strOr(raw.title, ""),
+    question: strOr(raw.question, ""),
+    status: normPirStatus(raw.status),
+    classification: normPirClass(raw.classification),
+    checked_at: strOr(raw.checked_at, ""),
+    grade: normPirGrade(raw.grade),
+    evidence_line: strOr(raw.evidence_line, ""),
+    supporting: strList(raw.supporting),
+    evidence: (Array.isArray(raw.evidence) ? raw.evidence : []).map(normPirEvidence).filter(Boolean),
+    collection_gaps: (Array.isArray(raw.collection_gaps) ? raw.collection_gaps : []).map(normPirGap).filter(Boolean),
+    elevated: raw.elevated === true,
+    elevation_ids: strList(raw.elevation_ids),
+    sirs: (Array.isArray(raw.sirs) ? raw.sirs : []).map(normPirSir).filter(Boolean),
+  };
+}
+function normPirElevation(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  const basis = (Array.isArray(raw.basis) ? raw.basis : []).map((row) => {
+    if (!isObj(row)) return null;
+    const indicatorId = strOr(row.indicator_id, "");
+    if (!indicatorId) return null;
+    return {
+      indicator_id: indicatorId,
+      pir_id: strOr(row.pir_id, ""),
+      domain: strOr(row.domain, ""),
+      evidence_at: strOr(row.evidence_at, ""),
+      grade: normPirGrade(row.grade),
+      evidence: (Array.isArray(row.evidence) ? row.evidence : []).map(normPirEvidence).filter(Boolean),
+    };
+  }).filter(Boolean);
+  return {
+    id,
+    classification: normPirClass(raw.classification),
+    window_min: clampInt(raw.window_min, 0, 100000, 0),
+    domains: strList(raw.domains),
+    indicator_ids: strList(raw.indicator_ids),
+    pir_ids: strList(raw.pir_ids),
+    first_at: strOr(raw.first_at, ""),
+    last_at: strOr(raw.last_at, ""),
+    basis,
+    detail: strOr(raw.detail, ""),
+  };
+}
+function normPirAlert(raw){
+  if (!isObj(raw)) return null;
+  const source = strOr(raw.source, "");
+  if (!source) return null;
+  return {
+    kind: strOr(raw.kind, "").trim().toUpperCase() || "SENSOR_SILENT",
+    status: normPirStatus(raw.status),
+    classification: normPirClass(raw.classification),
+    source_type: strOr(raw.source_type, ""),
+    source,
+    collector: strOr(raw.collector, ""),
+    domain: strOr(raw.domain, ""),
+    state: strOr(raw.state, "").trim().toLowerCase() || "unknown",
+    last_seen: strOr(raw.last_seen, ""),
+    age_min: nullableInt(raw.age_min),
+    threshold_min: nullableInt(raw.threshold_min),
+    detail: strOr(raw.detail, ""),
+    grade: normPirGrade(raw.grade),
+  };
+}
+function normPirDisSide(raw){
+  if (!isObj(raw)) return null;
+  const source = strOr(raw.source, ""), collector = strOr(raw.collector, "");
+  const claim = strOr(raw.claim, "");
+  if (!source && !collector && !claim) return null;
+  let evidence = [];
+  if (Array.isArray(raw.evidence)) evidence = raw.evidence.map(normPirEvidence).filter(Boolean);
+  else if (isObj(raw.evidence)){ const ev = normPirEvidence(raw.evidence); if (ev) evidence = [ev]; }
+  return {
+    source, collector, claim,
+    observed: strOr(raw.observed, ""),
+    ts: strOr(raw.ts, ""),
+    grade: normPirGrade(raw.grade),
+    evidence,
+  };
+}
+function normPirDisagreement(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  return {
+    id,
+    type: strOr(raw.type, "").trim().toUpperCase() || "DISAGREEMENT",
+    classification: normPirClass(raw.classification),
+    subject: strOr(raw.subject, ""),
+    aspect: strOr(raw.aspect, ""),
+    summary: strOr(raw.summary, ""),
+    sides: (Array.isArray(raw.sides) ? raw.sides : []).map(normPirDisSide).filter(Boolean),
+    note: strOr(raw.note, ""),
+  };
+}
+function normPirSummary(raw, pirs, elevations, alerts, disagreements){
+  const s = isObj(raw) ? raw : {};
+  let indicators = 0, indYes = 0, indNo = 0, indUnknown = 0;
+  for (const p of pirs) for (const sir of p.sirs) for (const ind of sir.indicators){
+    indicators++;
+    if (ind.status === "YES") indYes++;
+    else if (ind.status === "NO") indNo++;
+    else indUnknown++;
+  }
+  return {
+    pirs: intOr(s.pirs, pirs.length),
+    yes: intOr(s.yes, pirs.filter((p) => p.status === "YES").length),
+    no: intOr(s.no, pirs.filter((p) => p.status === "NO").length),
+    unknown: intOr(s.unknown, pirs.filter((p) => p.status === "UNKNOWN").length),
+    indicators: intOr(s.indicators, indicators),
+    indicators_yes: intOr(s.indicators_yes, indYes),
+    indicators_no: intOr(s.indicators_no, indNo),
+    indicators_unknown: intOr(s.indicators_unknown, indUnknown),
+    elevations: intOr(s.elevations, elevations.length),
+    alerts: intOr(s.alerts, alerts.length),
+    disagreements: intOr(s.disagreements, disagreements.length),
+  };
+}
+function normPirReport(raw){
+  const r = isObj(raw) ? raw : {};
+  const pirs = (Array.isArray(r.pirs) ? r.pirs : []).map(normPir).filter(Boolean)
+    .sort((a, b) => (a.priority - b.priority) || a.id.localeCompare(b.id));
+  const elevations = (Array.isArray(r.elevations) ? r.elevations : []).map(normPirElevation).filter(Boolean)
+    .sort((a, b) => a.first_at.localeCompare(b.first_at) || a.id.localeCompare(b.id));
+  const alerts = (Array.isArray(r.alerts) ? r.alerts : []).map(normPirAlert).filter(Boolean);
+  const disagreements = (Array.isArray(r.disagreements) ? r.disagreements : []).map(normPirDisagreement).filter(Boolean)
+    .sort((a, b) => a.aspect.localeCompare(b.aspect) || a.subject.localeCompare(b.subject) || a.id.localeCompare(b.id));
+  const summary = normPirSummary(r.summary, pirs, elevations, alerts, disagreements);
+  const flag = r.present;
+  const present = isObj(raw) && flag !== false && (flag === true || pirs.length > 0 || summary.pirs > 0);
+  return {
+    present,
+    api: strOr(r.api, "watchpost-pir/1"),
+    checked_at: strOr(r.checked_at, ""),
+    board_generated_at: strOr(r.board_generated_at, ""),
+    summary,
+    pirs, elevations, alerts, disagreements,
+    caveat: strOr(r.caveat, ""),
+  };
+}
+const pirRaw = (WP && isObj(WP.pir)) ? WP.pir : null;
+const pirReport = normPirReport(pirRaw);
+function pirClassBadge(cls){
+  const label = normPirClass(cls);
+  return el("span", { class: "pir-class " + label.toLowerCase(), text: label });
+}
+function pirStatusBadge(status){
+  const s = normPirStatus(status);
+  return el("span", { class: "pir-status " + s.toLowerCase(), text: s });
+}
+function pirGradeChip(grade, prefix){
+  const g = grade || normPirGrade(null);
+  return el("span", { class: "pir-grade" + (g.graded ? " graded" : " ungraded"),
+    title: "Admiralty grade " + g.label + (g.note ? " / " + g.note : ""),
+    text: (prefix || "GRADE ") + g.label + (g.graded ? "" : " UNGRADED") });
+}
+function pirEvidenceRef(ev){
+  const meta = [];
+  if (ev.type) meta.push(ev.type.toUpperCase());
+  if (ev.id) meta.push(ev.id);
+  if (ev.target) meta.push("TARGET " + ev.target);
+  if (ev.source) meta.push("SRC " + ev.source);
+  if (ev.collector) meta.push("COLL " + ev.collector);
+  if (ev.ts) meta.push(ev.ts);
+  return el("div", { class: "pir-ev-ref" },
+    el("span", { class: "pir-grade", text: ev.grade.label }),
+    el("span", { class: "pir-ev-meta", text: meta.join(" / ") || "REFERENCE" }),
+    ev.detail ? el("span", { class: "pir-ev-detail", text: ev.detail }) : null);
+}
+function pirGapRow(gap){
+  const timing = [];
+  if (gap.last_seen) timing.push("LAST SEEN " + gap.last_seen);
+  if (gap.age_min !== null) timing.push("AGE " + gap.age_min + "M");
+  if (gap.threshold_min !== null) timing.push("THRESHOLD " + gap.threshold_min + "M");
+  return el("div", { class: "pir-gap" },
+    el("span", { class: "pir-gap-state", text: (gap.state || gap.reason || "GAP").toUpperCase() }),
+    el("span", { class: "pir-gap-source", text: (gap.source || "UNKNOWN") + " / " + (gap.collector || "UNKNOWN") }),
+    gap.reason ? el("span", { class: "pir-gap-reason", text: gap.reason }) : null,
+    timing.length ? el("span", { class: "pir-gap-timing", text: timing.join(" / ") }) : null,
+    gap.detail ? el("span", { class: "pir-gap-detail", text: gap.detail }) : null);
+}
+function pirIndicatorRow(ind){
+  const meta = [ind.domain || "UNKNOWN DOMAIN"];
+  if (ind.kind) meta.push(ind.kind);
+  return el("div", { class: "pir-ind" },
+    el("div", { class: "pir-ind-head" },
+      el("span", { class: "pir-ind-id", text: ind.id }),
+      el("span", { class: "pir-ind-title", text: ind.title || ind.kind || "INDICATOR" }),
+      pirStatusBadge(ind.status),
+      pirGradeChip(ind.grade),
+      el("span", { class: "pir-ind-meta", text: meta.join(" / ") })),
+    ind.detail ? el("div", { class: "pir-ind-detail", text: ind.detail }) : null,
+    el("div", { class: "pir-ind-meta2" },
+      el("span", { text: "EVIDENCE " + ind.evidence.length }),
+      ind.requires.length ? el("span", { text: "REQUIRES " + ind.requires.join(", ") }) : null,
+      ind.evidence_at ? el("span", { text: "EVIDENCE AT " + ind.evidence_at }) : null,
+      ind.collection_gaps.length ? el("span", { class: "pir-gap-count", text: "COLLECTION GAPS " + ind.collection_gaps.length }) : null),
+    ...(ind.evidence.length ? ind.evidence.map(pirEvidenceRef) : []),
+    ...(ind.collection_gaps.length ? ind.collection_gaps.map(pirGapRow) : []));
+}
+function pirSirBlock(sir){
+  return el("div", { class: "pir-sir" },
+    el("div", { class: "pir-sir-head" },
+      el("span", { class: "pir-sir-id", text: sir.id }),
+      el("span", { class: "pir-sir-title", text: sir.title || "SIR" }),
+      pirStatusBadge(sir.status),
+      pirGradeChip(sir.grade),
+      pirClassBadge(sir.classification),
+      el("span", { class: "pir-sir-count", text: sir.indicators.length + " IND" })),
+    sir.question ? el("div", { class: "pir-sir-question", text: sir.question }) : null,
+    ...(sir.indicators.length ? sir.indicators.map(pirIndicatorRow)
+      : [el("div", { class: "pir-none", text: "NO INDICATORS DEFINED" })]));
+}
+function pirCard(p){
+  const gapEls = p.collection_gaps.length ? p.collection_gaps.map(pirGapRow)
+    : [el("div", { class: "pir-none", text: "NO COLLECTION GAPS" })];
+  const evEls = p.evidence.length ? p.evidence.map(pirEvidenceRef)
+    : [el("div", { class: "pir-none", text: "NO EVIDENCE REFS" })];
+  return el("div", { class: "pir-card pir-" + p.status.toLowerCase() + (p.elevated ? " elevated" : "") },
+    el("div", { class: "pir-head" },
+      pirStatusBadge(p.status),
+      el("span", { class: "pir-priority", text: "PRIORITY " + p.priority }),
+      el("span", { class: "pir-id", text: p.id }),
+      pirClassBadge(p.classification),
+      p.elevated ? el("span", { class: "pir-elevated", text: "ELEVATED" }) : null,
+      pirGradeChip(p.grade)),
+    el("div", { class: "pir-title", text: p.title || p.id }),
+    p.question ? el("div", { class: "pir-question", text: p.question }) : null,
+    p.evidence_line ? el("div", { class: "pir-evidence-line", text: p.evidence_line }) : null,
+    el("div", { class: "pir-meta" },
+      p.checked_at ? el("span", { text: "CHECKED " + p.checked_at }) : null,
+      el("span", { text: "SUPPORTING " + p.supporting.length }),
+      p.elevated && p.elevation_ids.length ? el("span", { class: "pir-elev-ids",
+        text: "ELEVATIONS " + p.elevation_ids.join(", ") }) : null),
+    p.supporting.length ? el("div", { class: "pir-support" },
+      el("span", { class: "pir-lbl", text: "SUPPORTING INDICATORS" }),
+      ...p.supporting.map((id) => el("span", { class: "pir-support-tag", text: id }))) : null,
+    el("div", { class: "pir-section" },
+      el("div", { class: "pir-lbl", text: "COLLECTION GAPS (" + p.collection_gaps.length + ")" }),
+      el("div", { class: "pir-gaps" }, ...gapEls)),
+    el("div", { class: "pir-section" },
+      el("div", { class: "pir-lbl", text: "EVIDENCE (" + p.evidence.length + ")" }),
+      el("div", { class: "pir-ev-list" }, ...evEls)),
+    el("div", { class: "pir-section" },
+      el("div", { class: "pir-lbl", text: "SIRS AND INDICATORS (" + p.sirs.length + ")" }),
+      el("div", { class: "pir-sirs" }, ...(p.sirs.length ? p.sirs.map(pirSirBlock)
+        : [el("div", { class: "pir-none", text: "NO SIRS OR INDICATORS DEFINED" })]))));
+}
+function pirAlertRow(a){
+  const ageText = a.age_min === null ? "AGE UNKNOWN" : "AGE " + a.age_min + "M" +
+    (a.threshold_min !== null ? " / THRESHOLD " + a.threshold_min + "M" : "");
+  return el("div", { class: "pir-alert-row" },
+    el("div", { class: "pir-alert-head" },
+      el("span", { class: "pir-alert-kind", text: a.kind }),
+      pirStatusBadge(a.status),
+      el("span", { class: "pir-alert-source", text: (a.source_type || "source").toUpperCase() + " " + a.source }),
+      pirGradeChip(a.grade),
+      el("span", { class: "pir-alert-state", text: a.state.toUpperCase() })),
+    el("div", { class: "pir-alert-meta" },
+      el("span", { text: "COLLECTOR " + (a.collector || "UNKNOWN") }),
+      a.domain ? el("span", { text: "DOMAIN " + a.domain }) : null,
+      el("span", { text: "LAST SEEN " + (a.last_seen || "NEVER") }),
+      el("span", { text: ageText })),
+    a.detail ? el("div", { class: "pir-alert-detail", text: a.detail }) : null);
+}
+function pirElevationCard(e){
+  return el("div", { class: "pir-elevation" },
+    el("div", { class: "pir-elv-head" },
+      el("span", { class: "pir-elv-id", text: e.id }),
+      pirClassBadge(e.classification),
+      el("span", { class: "pir-elv-domains", text: e.domains.join(" + ") || "NO DOMAINS" }),
+      el("span", { class: "pir-elv-window", text: "WINDOW " + e.window_min + "M" })),
+    e.detail ? el("div", { class: "pir-elv-detail", text: e.detail }) : null,
+    el("div", { class: "pir-elv-meta" },
+      el("span", { text: "FIRST " + (e.first_at || "UNKNOWN") }),
+      el("span", { text: "LAST " + (e.last_at || "UNKNOWN") }),
+      el("span", { text: "PIRS " + (e.pir_ids.join(", ") || "NONE") })),
+    el("div", { class: "pir-elv-basis-lbl", text: "BASIS" }),
+    ...(e.basis.length ? e.basis.map((b) => el("div", { class: "pir-elv-basis" },
+      el("span", { class: "pir-elv-ind", text: b.indicator_id }),
+      el("span", { class: "pir-elv-pir", text: b.pir_id }),
+      el("span", { class: "pir-elv-domain", text: b.domain }),
+      pirGradeChip(b.grade),
+      el("span", { text: "EVIDENCE " + b.evidence.length }),
+      b.evidence_at ? el("span", { text: b.evidence_at }) : null,
+      ...b.evidence.map(pirEvidenceRef))) : [el("div", { class: "pir-none", text: "NO BASIS ROWS" })]));
+}
+function pirDisagreementCard(d){
+  const sideEls = d.sides.length ? d.sides.map((s) => el("div", { class: "pir-side" },
+    el("div", { class: "pir-side-head" },
+      el("span", { class: "pir-side-source", text: s.source || "UNKNOWN" }),
+      el("span", { class: "pir-side-collector", text: s.collector || "UNKNOWN" }),
+      el("span", { class: "pir-side-claim", text: s.claim || "NO CLAIM" }),
+      pirGradeChip(s.grade),
+      s.ts ? el("span", { class: "pir-side-ts", text: s.ts }) : null),
+    s.observed ? el("div", { class: "pir-side-observed", text: s.observed }) : null,
+    ...s.evidence.map(pirEvidenceRef))) : [el("div", { class: "pir-none", text: "NO SIDES RECORDED" })];
+  return el("div", { class: "pir-disagreement" },
+    el("div", { class: "pir-dis-head" },
+      el("span", { class: "pir-dis-id", text: d.id }),
+      el("span", { class: "pir-dis-type", text: d.type }),
+      pirClassBadge(d.classification),
+      el("span", { class: "pir-dis-subject", text: d.subject }),
+      el("span", { class: "pir-dis-aspect", text: d.aspect })),
+    d.summary ? el("div", { class: "pir-dis-summary", text: d.summary }) : null,
+    el("div", { class: "pir-sides-lbl", text: "BOTH SIDES SHOWN / NO AVERAGE OR RESOLUTION" }),
+    ...sideEls,
+    d.note ? el("div", { class: "pir-dis-note", text: d.note }) : null);
+}
+function pirGuardBanner(){
+  const caveat = pirReport.caveat ||
+    "Deterministic rule evaluation of stored Watchpost data. No accuracy or probability claim.";
+  return el("div", { class: "pir-guard", role: "note" },
+    el("span", { class: "pir-badge", text: "DETERMINISTIC INFERENCE" }),
+    el("span", { class: "pir-guard-item", text: "NO PROBABILITY OR ACCURACY CLAIM" }),
+    el("span", { class: "pir-caveat", text: caveat }));
+}
+function viewPir(v){
+  if (!pirReport.present){
+    v.append(el("div", { class: "panel pir-panel" },
+      el("div", { class: "plabel" }, "PIR AND I&W", el("span", { class: "r", text: "NO PIR CONFIG" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO PIR CONFIG" }),
+        el("div", { class: "empty-sub",
+          text: "Add feeds/pirs.json, then run python3 tools/pir.py validate and rebuild board.json with board.py. PIRs are deterministic inference over stored data, with no probability or accuracy claim." }))));
+    return;
+  }
+  v.append(pirGuardBanner());
+  const s = pirReport.summary;
+  const kpi = (k, val, cls, sub) => el("div", { class: "kpi pir-kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+  v.append(el("div", { class: "kpis pir-kpis" },
+    kpi("PIRS", String(s.pirs), "", "configured PIRs"),
+    kpi("YES", String(s.yes), s.yes ? "crit" : "", "PIRs with a tripped indicator"),
+    kpi("NO", String(s.no), "", "PIRs clear on fresh sources"),
+    kpi("UNKNOWN", String(s.unknown), s.unknown ? "warn" : "", "PIRs blocked by collection gaps"),
+    kpi("INDICATORS", String(s.indicators), "", "across all SIRs"),
+    kpi("IND YES", String(s.indicators_yes), s.indicators_yes ? "warn" : "", "tripped indicators"),
+    kpi("IND NO", String(s.indicators_no), "", "clear indicators"),
+    kpi("IND UNKNOWN", String(s.indicators_unknown), s.indicators_unknown ? "warn" : "", "indicators with gaps"),
+    kpi("ALERTS", String(s.alerts), s.alerts ? "crit" : "", "SENSOR_SILENT alerts"),
+    kpi("ELEVATIONS", String(s.elevations), s.elevations ? "warn" : "", "cross-domain elevations"),
+    kpi("DISAGREEMENTS", String(s.disagreements), s.disagreements ? "warn" : "", "conflicting claims")));
+  v.append(el("div", { class: "panel pir-list-panel" },
+    el("div", { class: "plabel" }, "PIRS",
+      el("span", { class: "r", text: pirReport.pirs.length + " PIRS / PRIORITY ORDER" })),
+    pirReport.pirs.length ? el("div", { class: "pad pir-cards" }, ...pirReport.pirs.map(pirCard))
+      : el("div", { class: "empty" },
+          el("div", { class: "empty-title", text: "NO PIRS CONFIGURED" }),
+          el("div", { class: "empty-sub", text: "Add PIRs to feeds/pirs.json and run python3 tools/pir.py validate." }))));
+  v.append(el("div", { class: "panel pir-alerts-panel" },
+    el("div", { class: "plabel" }, "SENSOR_SILENT ALERTS",
+      el("span", { class: "r", text: pirReport.alerts.length + " ALERTS" })),
+    pirReport.alerts.length ? el("div", { class: "pad pir-alerts" }, ...pirReport.alerts.map(pirAlertRow))
+      : el("div", { class: "empty", text: "NO SENSOR_SILENT ALERTS" })));
+  v.append(el("div", { class: "panel pir-elev-panel" },
+    el("div", { class: "plabel" }, "CROSS-DOMAIN ELEVATIONS",
+      el("span", { class: "r", text: pirReport.elevations.length + " ELEVATIONS" })),
+    pirReport.elevations.length ? el("div", { class: "pad pir-elevations" }, ...pirReport.elevations.map(pirElevationCard))
+      : el("div", { class: "empty", text: "NO CROSS-DOMAIN ELEVATIONS" })));
+  v.append(el("div", { class: "panel pir-dis-panel" },
+    el("div", { class: "plabel" }, "DISAGREEMENTS",
+      el("span", { class: "r", text: pirReport.disagreements.length + " DISAGREEMENTS" })),
+    pirReport.disagreements.length ? el("div", { class: "pad pir-disagreements" }, ...pirReport.disagreements.map(pirDisagreementCard))
+      : el("div", { class: "empty", text: "NO DISAGREEMENTS" })));
+}
+
+/* ---------------- Footprint ---------------- */
+const FP_DECL_KEYS = ["emails", "phones", "handles", "domains", "identifiers", "accounts", "devices", "locations", "nameservers"];
+function normFpDeclCounts(raw){
+  const src = isObj(raw) ? raw : {};
+  const out = {};
+  for (const key of FP_DECL_KEYS) out[key] = intOr(src[key], 0);
+  return out;
+}
+function normFpNumMap(raw, limit){
+  const out = {};
+  if (!isObj(raw)) return out;
+  const keys = Object.keys(raw).sort().slice(0, limit || 32);
+  for (const key of keys){
+    if (typeof raw[key] === "number" && isFinite(raw[key])) out[String(key)] = intOr(raw[key], 0);
+  }
+  return out;
+}
+function normFootprintPrincipal(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  return {
+    id,
+    kind: strOr(raw.kind, ""),
+    role: strOr(raw.role, ""),
+    name: strOr(raw.name, ""),
+    compartments: strList(raw.compartments),
+    consent: strOr(raw.consent, ""),
+    consent_source: strOr(raw.consent_source, ""),
+    declared_at: strOr(raw.declared_at, ""),
+    source: strOr(raw.source, ""),
+    declaration_counts: normFpDeclCounts(raw.declaration_counts),
+  };
+}
+function normFootprintBridge(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, ""), nodeId = strOr(raw.node_id, "");
+  if (!id && !nodeId) return null;
+  return {
+    id: id || nodeId,
+    node_id: nodeId,
+    node_kind: strOr(raw.node_kind, ""),
+    subtype: strOr(raw.subtype, ""),
+    value: strOr(raw.value, ""),
+    compartments: strList(raw.compartments),
+    principals: strList(raw.principals),
+    label: strOr(raw.label, "").trim().toUpperCase() || "CORRELATED",
+    basis: strOr(raw.basis, ""),
+    evidence_count: countOr(raw.evidence, 0),
+  };
+}
+function normFootprintObservation(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  const label = strOr(raw.label, "").trim().toUpperCase();
+  return {
+    id,
+    lens: strOr(raw.lens, ""),
+    rule: strOr(raw.rule, ""),
+    label: label || "INFERRED",
+    title: strOr(raw.title, ""),
+    summary: strOr(raw.summary, ""),
+    basis: strOr(raw.basis, ""),
+    evidence: strList(raw.evidence),
+  };
+}
+function normFootprintLens(raw){
+  if (!isObj(raw)) return null;
+  const id = strOr(raw.id, "");
+  if (!id) return null;
+  const observations = (Array.isArray(raw.observations) ? raw.observations : [])
+    .map(normFootprintObservation).filter(Boolean);
+  return {
+    id,
+    name: strOr(raw.name, ""),
+    description: strOr(raw.description, ""),
+    scope: strOr(raw.scope, ""),
+    authority: strOr(raw.authority, ""),
+    limits: strOr(raw.limits, ""),
+    observation_count: countOr(raw.observation_count, observations.length),
+    observations,
+  };
+}
+function normFootprintSummary(raw, principals, bridges, lenses){
+  const s = isObj(raw) ? raw : {};
+  let fallbackObs = 0;
+  const lensByIdFallback = {};
+  for (const lens of lenses){
+    fallbackObs += lens.observation_count;
+    lensByIdFallback[lens.id] = lens.observation_count;
+  }
+  const bridgeBySubtype = normFpNumMap(s.bridge_by_subtype, 32);
+  if (!Object.keys(bridgeBySubtype).length){
+    for (const b of bridges) bridgeBySubtype[b.subtype] = (bridgeBySubtype[b.subtype] || 0) + 1;
+  }
+  const lensById = normFpNumMap(s.lens_by_id, 32);
+  if (!Object.keys(lensById).length) Object.assign(lensById, lensByIdFallback);
+  return {
+    principals: intOr(s.principals, principals.length),
+    compartments: intOr(s.compartments, 0),
+    nodes: intOr(s.nodes, 0),
+    edges: intOr(s.edges, 0),
+    findings: intOr(s.findings, 0),
+    bridges: intOr(s.bridges, bridges.length),
+    bridge_by_subtype: bridgeBySubtype,
+    mobile_contacts: intOr(s.mobile_contacts, 0),
+    mobile_catalog_matches: intOr(s.mobile_catalog_matches, 0),
+    mobile_background_repeats: intOr(s.mobile_background_repeats, 0),
+    purchase_rows: intOr(s.purchase_rows, 0),
+    purchase_observations: intOr(s.purchase_observations, 0),
+    purchase_travel_windows: intOr(s.purchase_travel_windows, 0),
+    purchase_cadences: intOr(s.purchase_cadences, 0),
+    purchase_security_stack: intOr(s.purchase_security_stack, 0),
+    lens_observations: intOr(s.lens_observations, fallbackObs),
+    lens_by_id: lensById,
+    nodes_by_kind: normFpNumMap(s.nodes_by_kind, 32),
+  };
+}
+function normFootprintShareable(raw){
+  const src = isObj(raw) ? raw : {};
+  const countsSrc = isObj(src.counts) ? src.counts : {};
+  const counts = {};
+  for (const key of Object.keys(countsSrc).sort().slice(0, 32)){
+    if (typeof countsSrc[key] === "number" && isFinite(countsSrc[key])) counts[key] = intOr(countsSrc[key], 0);
+  }
+  return {
+    api: strOr(src.api, ""),
+    generated_at: strOr(src.generated_at, ""),
+    counts,
+    caveat: strOr(src.caveat, ""),
+  };
+}
+function normFootprintReport(raw){
+  const r = isObj(raw) ? raw : {};
+  const principals = (Array.isArray(r.principals) ? r.principals : []).map(normFootprintPrincipal).filter(Boolean);
+  const bridges = (Array.isArray(r.bridges) ? r.bridges : []).map(normFootprintBridge).filter(Boolean)
+    .sort((a, b) => a.subtype.localeCompare(b.subtype) || a.node_id.localeCompare(b.node_id) || a.id.localeCompare(b.id));
+  const lenses = (Array.isArray(r.lenses) ? r.lenses : []).map(normFootprintLens).filter(Boolean);
+  const present = isObj(raw) && r.present !== false && principals.length > 0;
+  return {
+    present,
+    api: strOr(r.api, "watchpost-footprint/1"),
+    generated_at: strOr(r.generated_at, ""),
+    caveat: strOr(r.caveat, ""),
+    summary: normFootprintSummary(r.summary, principals, bridges, lenses),
+    shareable: normFootprintShareable(r.shareable),
+    principals, bridges, lenses,
+  };
+}
+const footprintRaw = (WP && isObj(WP.footprint)) ? WP.footprint : null;
+const footprintReport = normFootprintReport(footprintRaw);
+function fpMapText(map){
+  const keys = Object.keys(map || {}).sort();
+  if (!keys.length) return "NONE";
+  return keys.map((k) => k + " " + map[k]).join(" / ");
+}
+function fpDeclText(counts){
+  const parts = [];
+  for (const key of FP_DECL_KEYS) if (counts[key]) parts.push(key + " " + counts[key]);
+  return parts.length ? parts.join(" / ") : "NONE";
+}
+function fpKpi(k, val, cls, sub){
+  return el("div", { class: "kpi fp-kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+}
+function fpBridgeRow(b){
+  return el("tr", { class: "fp-bridge-row" },
+    el("td", {}, el("span", { class: "fp-bridge-label", text: b.label })),
+    el("td", {}, el("span", { class: "fp-bridge-subtype", text: b.subtype || "-" })),
+    el("td", { class: "fp-bridge-value", text: b.value || "-" }),
+    el("td", { text: b.compartments.join(", ") || "-" }),
+    el("td", { text: b.principals.join(", ") || "-" }),
+    el("td", { class: "fp-bridge-basis", text: b.basis || "-" }),
+    el("td", { text: String(b.evidence_count) }));
+}
+function fpPrincipalRow(p){
+  const consent = p.consent ? p.consent + (p.consent_source ? " / " + p.consent_source : "") :
+    (p.consent_source || "-");
+  const source = p.source ? p.source + (p.declared_at ? " / " + p.declared_at : "") :
+    (p.declared_at || "-");
+  return el("tr", { class: "fp-principal-row" },
+    el("td", {}, el("span", { class: "fp-principal-id", text: p.id })),
+    el("td", { text: p.kind || "-" }),
+    el("td", { text: p.role || "-" }),
+    el("td", { text: p.name || "-" }),
+    el("td", { text: p.compartments.join(", ") || "-" }),
+    el("td", { text: consent }),
+    el("td", { text: source }),
+    el("td", { class: "fp-principal-counts", text: fpDeclText(p.declaration_counts) }));
+}
+function fpObservationRow(obs){
+  return el("div", { class: "fp-obs" },
+    el("div", { class: "fp-obs-head" },
+      el("span", { class: "fp-obs-label " + obs.label.toLowerCase(), text: obs.label }),
+      el("span", { class: "fp-obs-rule", text: obs.rule }),
+      el("span", { class: "fp-obs-id", text: obs.id }),
+      el("span", { class: "fp-obs-title", text: obs.title })),
+    obs.summary ? el("div", { class: "fp-obs-summary", text: obs.summary }) : null,
+    obs.basis ? el("div", { class: "fp-obs-basis", text: "BASIS " + obs.basis }) : null,
+    el("div", { class: "fp-obs-evidence",
+      text: "EVIDENCE " + obs.evidence.length + " / " + (obs.evidence.join(", ") || "NONE") }));
+}
+function fpLensCard(lens){
+  return el("div", { class: "fp-lens" },
+    el("div", { class: "fp-lens-head" },
+      el("span", { class: "fp-lens-name", text: lens.name || lens.id }),
+      el("span", { class: "fp-lens-id", text: lens.id }),
+      el("span", { class: "fp-lens-count", text: lens.observation_count + " OBS" })),
+    lens.description ? el("div", { class: "fp-lens-desc", text: lens.description }) : null,
+    el("div", { class: "fp-lens-meta" },
+      el("div", { class: "fp-lens-meta-row" },
+        el("span", { class: "fp-meta-lbl", text: "SCOPE" }),
+        el("span", { class: "fp-meta-val", text: lens.scope || "-" })),
+      el("div", { class: "fp-lens-meta-row" },
+        el("span", { class: "fp-meta-lbl", text: "AUTHORITY" }),
+        el("span", { class: "fp-meta-val", text: lens.authority || "-" })),
+      el("div", { class: "fp-lens-meta-row" },
+        el("span", { class: "fp-meta-lbl", text: "LIMITS" }),
+        el("span", { class: "fp-meta-val", text: lens.limits || "-" }))),
+    el("div", { class: "fp-obs-list" }, ...(lens.observations.length ? lens.observations.map(fpObservationRow)
+      : [el("div", { class: "fp-obs-empty", text: "NO OBSERVATIONS FOR THIS LENS" })])));
+}
+function viewFootprint(v){
+  if (!footprintReport.present){
+    v.append(el("div", { class: "panel fp-panel" },
+      el("div", { class: "plabel" }, "DIGITAL FOOTPRINT", el("span", { class: "r", text: "NO FOOTPRINT PRINCIPALS" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO FOOTPRINT PRINCIPALS" }),
+        el("div", { class: "empty-sub",
+          text: "Declare consented principals in feeds/principals.csv, then run python3 tools/footprint.py validate and rebuild board.json with board.py. Footprint uses local files only and never searches public records." }))));
+    return;
+  }
+  const fp = footprintReport;
+  const s = fp.summary;
+  v.append(el("div", { class: "fp-guard", role: "note" },
+    el("span", { class: "fp-badge", text: "CONSENTED PRINCIPALS ONLY" }),
+    el("span", { class: "fp-badge", text: "LOCAL FILES ONLY" }),
+    el("span", { class: "fp-caveat",
+      text: fp.caveat || "Local declared and imported records only. Labels are deterministic classifications, not probabilities or accuracy claims." })));
+  v.append(el("div", { class: "kpis fp-kpis" },
+    fpKpi("PRINCIPALS", String(s.principals), "", "consented principals"),
+    fpKpi("COMPARTMENTS", String(s.compartments), "", "declared compartments"),
+    fpKpi("NODES", String(s.nodes), "", "graph nodes"),
+    fpKpi("EDGES", String(s.edges), "", "graph edges"),
+    fpKpi("FINDINGS", String(s.findings), "", "graph findings"),
+    fpKpi("BRIDGES", String(s.bridges), s.bridges ? "warn" : "", fpMapText(s.bridge_by_subtype)),
+    fpKpi("LENS OBS", String(s.lens_observations), s.lens_observations ? "warn" : "", fpMapText(s.lens_by_id)),
+    fpKpi("MOBILE CONTACTS", String(s.mobile_contacts), "",
+      "catalog matches " + s.mobile_catalog_matches + " / background repeats " + s.mobile_background_repeats),
+    fpKpi("PURCHASE ROWS", String(s.purchase_rows), "",
+      "observations " + s.purchase_observations + " / travel windows " + s.purchase_travel_windows +
+      " / cadences " + s.purchase_cadences + " / security stack " + s.purchase_security_stack)));
+  v.append(el("div", { class: "panel fp-bridges-panel" },
+    el("div", { class: "plabel" }, "COMPARTMENT BRIDGES",
+      el("span", { class: "r", text: fp.bridges.length + " BRIDGES / CORRELATED" })),
+    el("div", { class: "pad fp-hint", text: "RAW GRAPH VALUES ARE NOT RENDERED. BRIDGE ROWS SHOW DETECTED BRIDGES ONLY." }),
+    fp.bridges.length ? el("div", { class: "fp-wrap" },
+      el("table", { class: "fp-table fp-bridge-table" },
+        el("thead", {}, el("tr", {}, ...["LABEL", "SUBTYPE", "VALUE", "COMPARTMENTS", "PRINCIPALS", "BASIS", "EVIDENCE"]
+          .map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...fp.bridges.map(fpBridgeRow))))
+      : el("div", { class: "empty" },
+          el("div", { class: "empty-title", text: "NO BRIDGES DETECTED" }),
+          el("div", { class: "empty-sub", text: "No shared declared value spans two or more compartments." }))));
+  v.append(el("div", { class: "panel fp-principals-panel" },
+    el("div", { class: "plabel" }, "CONSENTED PRINCIPALS",
+      el("span", { class: "r", text: fp.principals.length + " PRINCIPALS / METADATA ONLY" })),
+    el("div", { class: "pad fp-hint", text: "DECLARED VALUES ARE OMITTED. ONLY PRINCIPAL METADATA AND DECLARATION COUNTS ARE SHOWN." }),
+    el("div", { class: "fp-wrap" },
+      el("table", { class: "fp-table fp-principal-table" },
+        el("thead", {}, el("tr", {}, ...["ID", "KIND", "ROLE", "NAME", "COMPARTMENTS", "CONSENT", "SOURCE", "DECLARED COUNTS"]
+          .map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...fp.principals.map(fpPrincipalRow))))));
+  const shareKeys = Object.keys(fp.shareable.counts).sort();
+  v.append(el("div", { class: "panel fp-share-panel" },
+    el("div", { class: "plabel" }, "SHAREABLE SUMMARY",
+      el("span", { class: "r", text: shareKeys.length + " COUNTS" })),
+    shareKeys.length ? el("div", { class: "fp-wrap" },
+      el("table", { class: "fp-table fp-share-table" },
+        el("thead", {}, el("tr", {}, el("th", {}, "FIELD"), el("th", {}, "COUNT"))),
+        el("tbody", {}, ...shareKeys.map((key) => el("tr", {},
+          el("td", {}, el("span", { class: "fp-share-key", text: key })),
+          el("td", { class: "fp-share-count", text: String(fp.shareable.counts[key]) }))))))
+      : el("div", { class: "empty", text: "NO SHAREABLE COUNTS" }),
+    fp.shareable.caveat ? el("div", { class: "pad fp-share-caveat", text: fp.shareable.caveat }) : null));
+  v.append(el("div", { class: "panel fp-lenses-panel" },
+    el("div", { class: "plabel" }, "ADVERSARY LENSES",
+      el("span", { class: "r", text: fp.lenses.length + " LENSES / " + fp.summary.lens_observations + " OBSERVATIONS" })),
+    fp.lenses.length ? el("div", { class: "pad fp-lenses" }, ...fp.lenses.map(fpLensCard))
+      : el("div", { class: "empty" },
+          el("div", { class: "empty-title", text: "NO LENSES CONFIGURED" }),
+          el("div", { class: "empty-sub", text: "Run python3 tools/footprint.py report --root . to evaluate the footprint lenses." }))));
+}
+
+/* ---------------- Geospatial and CoT ---------------- */
+const COT_COMMANDS = [
+  "python3 tools/cot.py export --root . --out data/cot.xml",
+  "python3 tools/cot.py import --input data/cot.xml --source cot",
+  "python3 tools/cot.py export --root . --kind assets --out assets.xml",
+];
+function normCotAsset(raw){
+  if (!isObj(raw)) return null;
+  const uid = strOr(raw.uid, "");
+  if (!uid) return null;
+  return {
+    uid,
+    asset_id: strOr(raw.asset_id, ""),
+    name: strOr(raw.name, ""),
+    kind: strOr(raw.kind, ""),
+    criticality: clampInt(raw.criticality, 0, 5, 0),
+    location: strOr(raw.location, ""),
+    lat: nullableNum(raw.lat),
+    lon: nullableNum(raw.lon),
+  };
+}
+function normCotItem(raw){
+  if (!isObj(raw)) return null;
+  const uid = strOr(raw.uid, "");
+  if (!uid) return null;
+  const cls = strOr(raw.classification, "").trim().toUpperCase();
+  const allowed = ["OBSERVED", "CORRELATED", "INFERRED", "SIMULATED"];
+  return {
+    uid,
+    id: strOr(raw.id, ""),
+    src: strOr(raw.src, ""),
+    dom: strOr(raw.dom, ""),
+    cat: strOr(raw.cat, ""),
+    title: strOr(raw.title, ""),
+    time: strOr(raw.time, ""),
+    lat: nullableNum(raw.lat),
+    lon: nullableNum(raw.lon),
+    classification: allowed.includes(cls) ? cls : "OBSERVED",
+  };
+}
+function normCotReport(raw){
+  const r = isObj(raw) ? raw : {};
+  const assets = (Array.isArray(r.assets) ? r.assets : []).map(normCotAsset).filter(Boolean);
+  const publicItems = (Array.isArray(r.public_items) ? r.public_items : []).map(normCotItem).filter(Boolean);
+  const flag = r.present;
+  const present = isObj(raw) && flag !== false && (flag === true || r.api === "watchpost-cot/1" ||
+    assets.length > 0 || publicItems.length > 0 ||
+    intOr(r.exportable_items, 0) > 0 || intOr(r.exportable_assets, 0) > 0);
+  return {
+    present,
+    api: strOr(r.api, "watchpost-cot/1"),
+    generated_at: strOr(r.generated_at, ""),
+    exportable_items: intOr(r.exportable_items, publicItems.length),
+    exportable_assets: intOr(r.exportable_assets, assets.length),
+    private_items_skipped: intOr(r.private_items_skipped, 0),
+    items_without_coords: intOr(r.items_without_coords, 0),
+    assets_without_location: intOr(r.assets_without_location, 0),
+    imported_records: intOr(r.imported_records, 0),
+    source_configured: r.source_configured === true,
+    source_id: strOr(r.source_id, "").trim() || "cot",
+    assets,
+    public_items: publicItems,
+    caveat: strOr(r.caveat, ""),
+  };
+}
+const cotRaw = (WP && isObj(WP.cot)) ? WP.cot : null;
+const cotReport = normCotReport(cotRaw);
+function cotKpi(k, val, cls, sub){
+  return el("div", { class: "kpi cot-kpi" },
+    el("div", { class: "k", text: k }),
+    el("div", { class: "v " + (cls || ""), text: val }),
+    el("div", { class: "s", text: sub }));
+}
+function cotCoords(lat, lon){
+  if (lat === null || lon === null) return "NO COORDS";
+  return lat.toFixed(5) + ", " + lon.toFixed(5);
+}
+function cotCommandsPanel(){
+  return el("div", { class: "panel cot-cmd-panel" },
+    el("div", { class: "plabel" }, "LOCAL COT COMMANDS",
+      el("span", { class: "r", text: "TEXT ONLY / NO LINKS" })),
+    el("div", { class: "pad cot-cmds" },
+      ...COT_COMMANDS.map((cmd) => el("div", { class: "cot-cmd" },
+        el("code", { class: "cot-cmd-text", text: cmd }))),
+      el("div", { class: "cot-privacy",
+        text: "Exported CoT files are sensitive. Private items are never exported." }),
+      el("div", { class: "cot-scope",
+        text: "THIS SLICE HAS NO MAP OVERLAY, NO PMTILES BASEMAP, NO TAK SERVER AND NO MESH TRANSPORT." })));
+}
+function viewCot(v){
+  const cot = cotReport;
+  if (!cotReport.present){
+    v.append(el("div", { class: "panel cot-panel" },
+      el("div", { class: "plabel" }, "GEOSPATIAL AND COT", el("span", { class: "r", text: "NO DATA" })),
+      el("div", { class: "empty" },
+        el("div", { class: "empty-title", text: "NO COT SLICE" }),
+        el("div", { class: "empty-sub",
+          text: "This board payload has no geospatial CoT slice. Rebuild board.json with board.py, then use the local export command shown below." }))));
+    v.append(cotCommandsPanel());
+    return;
+  }
+  v.append(el("div", { class: "cot-guard", role: "note" },
+    el("span", { class: "cot-badge", text: "SENSITIVE EXPORT" }),
+    el("span", { class: "cot-warning",
+      text: "Exported CoT files are sensitive. Private items are never exported." }),
+    el("span", { class: "cot-caveat",
+      text: cot.caveat || "Local CoT export and import only. No map overlay, PMTiles basemap, TAK server or mesh transport." })));
+  v.append(el("div", { class: "kpis cot-kpis" },
+    cotKpi("EXPORTABLE ITEMS", String(cot.exportable_items), "", "public items with coordinates"),
+    cotKpi("EXPORTABLE ASSETS", String(cot.exportable_assets), "", "public assets with location"),
+    cotKpi("PRIVATE SKIPPED", String(cot.private_items_skipped), cot.private_items_skipped ? "warn" : "", "never exported"),
+    cotKpi("ITEMS NO COORDS", String(cot.items_without_coords), cot.items_without_coords ? "warn" : "", "omitted from item export"),
+    cotKpi("ASSETS NO LOCATION", String(cot.assets_without_location), cot.assets_without_location ? "warn" : "", "omitted from asset export"),
+    cotKpi("IMPORTED RECORDS", String(cot.imported_records), "", "source " + cot.source_id),
+    cotKpi("FEED " + cot.source_id.toUpperCase(), cot.source_configured ? "CONFIGURED" : "NOT CONFIGURED",
+      cot.source_configured ? "ok" : "warn", "CoT import feed")));
+  v.append(cotCommandsPanel());
+  v.append(el("div", { class: "panel cot-cmd-panel" },
+    el("div", { class: "plabel" }, "FEED STATUS", el("span", { class: "r", text: cot.api })),
+    el("div", { class: "pad cot-cmds" },
+      el("div", { class: "cot-feed" },
+        el("span", { class: "cot-feed-item", text: "IMPORTED RECORDS " + cot.imported_records }),
+        el("span", { class: "cot-feed-item",
+          text: "FEED " + cot.source_id.toUpperCase() + " " + (cot.source_configured ? "CONFIGURED" : "NOT CONFIGURED") }),
+        cot.generated_at ? el("span", { class: "cot-feed-item", text: "GENERATED " + cot.generated_at }) : null))));
+  const assetTb = el("tbody");
+  if (!cot.assets.length){
+    assetTb.append(el("tr", {}, el("td", { colspan: 8 },
+      el("span", { class: "cot-none", text: "NO EXPORTABLE ASSETS" }))));
+  } else {
+    for (const a of cot.assets){
+      assetTb.append(el("tr", { class: "cot-asset-row" },
+        el("td", { class: "cot-uid", text: a.uid }),
+        el("td", { text: a.asset_id || "-" }),
+        el("td", { text: a.name || "-" }),
+        el("td", { text: a.kind || "-" }),
+        el("td", { text: String(a.criticality) }),
+        el("td", { text: a.location || "-" }),
+        el("td", { text: a.lat === null ? "NONE" : a.lat.toFixed(5) }),
+        el("td", { text: a.lon === null ? "NONE" : a.lon.toFixed(5) })));
+    }
+  }
+  v.append(el("div", { class: "panel cot-assets-panel" },
+    el("div", { class: "plabel" }, "EXPORTABLE ASSETS",
+      el("span", { class: "r", text: cot.assets.length + " ASSETS" })),
+    el("div", { class: "cot-wrap" },
+      el("table", { class: "cot-table cot-asset-table" },
+        el("thead", {}, el("tr", {}, ...["UID", "ASSET ID", "NAME", "KIND", "CRIT", "LOCATION", "LAT", "LON"]
+          .map((h) => el("th", {}, h)))),
+        assetTb))));
+  const itemTb = el("tbody");
+  if (!cot.public_items.length){
+    itemTb.append(el("tr", {}, el("td", { colspan: 6 },
+      el("span", { class: "cot-none", text: "NO PUBLIC ITEMS WITH COORDS" }))));
+  } else {
+    for (const it of cot.public_items){
+      itemTb.append(el("tr", { class: "cot-item-row" },
+        el("td", { class: "cot-time", text: it.time || "-" }),
+        el("td", { class: "cot-uid", text: it.uid }),
+        el("td", { text: it.src || "-" }),
+        el("td", {}, el("div", { class: "cot-title", text: it.title || it.id || "-" }),
+          it.id && it.id !== it.title ? el("div", { class: "cot-item-id", text: it.id }) : null),
+        el("td", { class: "cot-coords", text: cotCoords(it.lat, it.lon) }),
+        el("td", {}, el("span", { class: "cot-label " + it.classification.toLowerCase(), text: it.classification }))));
+    }
+  }
+  v.append(el("div", { class: "panel cot-items-panel" },
+    el("div", { class: "plabel" }, "PUBLIC ITEMS",
+      el("span", { class: "r", text: cot.public_items.length + " ITEMS / COORDS REQUIRED" })),
+    el("div", { class: "cot-wrap" },
+      el("table", { class: "cot-table cot-item-table" },
+        el("thead", {}, el("tr", {}, ...["TIME", "UID", "SRC", "TITLE", "COORDS", "LABEL"]
+          .map((h) => el("th", {}, h)))),
+        itemTb))));
+}
+
 const VIEWS = [
   ["ops", "OPS DECK", "M3 12h4l3-8 4 16 3-8h4"],
   ["map", "SITUATION", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20"],
@@ -3811,6 +4749,9 @@ const VIEWS = [
   ["backtest", "BACKTEST", "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 2"],
   ["engagement", "ENGAGEMENTS", "M9 3h6v3H9zM7 5h10v16H7zM9.5 11h5M9.5 15h3"],
   ["federation", "FEDERATION", "M12 3v6M12 15v6M3 12h6M15 12h6M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6"],
+  ["pir", "PIR / I&W", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v10M7 12h10"],
+  ["footprint", "FOOTPRINT", "M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 20c0-3 2.5-5 6-5s6 2 6 5M4 4h4M4 4v4"],
+  ["cot", "GEOSPATIAL", "M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4"],
 ];
 function buildNav(){
   const n = $q("#nav"); n.textContent = "";
@@ -3848,6 +4789,15 @@ function buildNav(){
       else if (backtestComparisons.length) badge = el("span", { class: "badge warn", text: backtestComparisons.length + " CMP" });
     }
     if (id === "engagement" && engagementSummary.missed) badge = el("span", { class: "badge crit", text: engagementSummary.missed + " MISSED" });
+    if (id === "pir" && pirReport.present){
+      if (pirReport.summary.alerts) badge = el("span", { class: "badge crit", text: pirReport.summary.alerts + " ALERT" });
+      else if (pirReport.summary.elevations) badge = el("span", { class: "badge warn", text: pirReport.summary.elevations + " ELV" });
+      else if (pirReport.summary.disagreements) badge = el("span", { class: "badge warn", text: pirReport.summary.disagreements + " DIS" });
+    }
+    if (id === "footprint" && footprintReport.present){
+      if (footprintReport.summary.bridges) badge = el("span", { class: "badge warn", text: footprintReport.summary.bridges + " BR" });
+      else if (footprintReport.summary.lens_observations) badge = el("span", { class: "badge warn", text: footprintReport.summary.lens_observations + " OBS" });
+    }
     const b = el("button", { "data-v": id, title: label }, el("span", { class: "num" }, pad(i + 1)), svgI(d),
       el("span", { class: "lbl", text: label }), badge);
     b.addEventListener("click", () => { location.hash = "#/" + id; route(); });
@@ -3897,7 +4847,9 @@ const CRUMB = { ops: "OPS DECK", map: "SITUATION MAP", timeline: "CHRONOLOGY", t
   enrich: "CVE ENRICHMENT",
   consequence: "CONSEQUENCE", memory: "OPERATIONAL MEMORY", backtest: "BACKTEST",
   engagement: "ENGAGEMENT JOURNAL",
-  federation: "FEDERATION INBOX", wall: "WALL" };
+  federation: "FEDERATION INBOX",
+  pir: "PIR AND I&W", footprint: "DIGITAL FOOTPRINT", cot: "GEOSPATIAL AND COT",
+  wall: "WALL" };
 function route(){
   const id = (location.hash.replace(/^#\//, "") || "ops").split("?")[0];
   if (id === "wall"){ openWall(); location.hash = "#/wall"; document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === "wall")); return; }
@@ -3925,7 +4877,8 @@ function render(){
     opsec: viewOpsec, verify: viewVerify, enrich: viewEnrich,
     consequence: viewConsequence, memory: viewMemory, backtest: viewBacktest,
     engagement: viewEngagement,
-    federation: viewFederation }[state.view] || viewOps)(v);
+    federation: viewFederation,
+    pir: viewPir, footprint: viewFootprint, cot: viewCot }[state.view] || viewOps)(v);
   v.classList.remove("in"); void v.offsetWidth; v.classList.add("in");
   updateLocChip();
 }
