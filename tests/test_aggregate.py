@@ -47,7 +47,7 @@ class TestAggregate(unittest.TestCase):
                                           "scenarios", "scenario_summary", "memory",
                                           "memory_summary", "federation", "backtest",
                                           "backtest_summary", "calibration", "federation_status",
-                                          "engagements", "engagement_summary"})
+                                          "engagements", "engagement_summary", "sef"})
             self.assertEqual(board["schema"], 0)
             self.assertEqual(board["node"], "POST-01")
             self.assertTrue(any(i["priv"] for i in board["items"]))
