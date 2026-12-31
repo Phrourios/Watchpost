@@ -4198,8 +4198,7 @@ function pirDisagreementCard(d){
     d.note ? el("div", { class: "pir-dis-note", text: d.note }) : null);
 }
 function pirGuardBanner(){
-  const caveat = pirReport.caveat ||
-    "Deterministic rule evaluation of stored Watchpost data. No accuracy or probability claim.";
+  const caveat = pirReport.caveat || "No accuracy or probability claim.";
   return el("div", { class: "pir-guard", role: "note" },
     el("span", { class: "pir-badge", text: "DETERMINISTIC INFERENCE" }),
     el("span", { class: "pir-guard-item", text: "NO PROBABILITY OR ACCURACY CLAIM" }),
